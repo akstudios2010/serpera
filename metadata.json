@@ -1,0 +1,6 @@
+{
+  "name": "SNAKE",
+  "description": "Minimalist arcade Snake game with infinite wraparound world, smooth animated snake physics, roaming background snakes, and persistent high scores.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

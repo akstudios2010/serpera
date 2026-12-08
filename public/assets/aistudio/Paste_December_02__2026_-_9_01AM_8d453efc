@@ -1,0 +1,2246 @@
+# MASTER GAME UPDATE — SNAKE CURRENCY ICON, FOOD VARIETY, COLLECTION PARTICLES, RARE POWER-UPS & MAP-BASED LEVEL SYSTEM
+
+Upgrade my existing Snake Game. I want to improve the game's currency icon, normal food variety, food collection particle effects, rare collectible spawning system, power-ups, level progression, and Levels UI.
+
+Do not rebuild my game from scratch. Inspect the existing game architecture first and integrate everything into my current game without breaking existing features, game modes, player progress, controls, UI, or functionality.
+
+This is a complete integrated update to my existing game, not a new game.
+
+# PART 1 — REPLACE THE EXISTING CURRENCY ICON WITH THE SNAKE COIN
+
+Replace the current coin/currency icon throughout the entire game with my new snake-themed gold coin icon.
+
+The new coin icon represents the game's currency. Use the supplied snake coin image as the visual reference and actual asset for this update.
+
+## Coin icon design requirements
+
+- Use the supplied snake coin image with its transparent background.
+- The coin must have a clear, recognizable snake design.
+- Maintain its original cartoon/vector/illustrator-style appearance.
+- Do not make it overly realistic.
+- Do not replace it with a generic coin, emoji, or another icon.
+- Do not add a background behind the coin image.
+- Preserve the coin's proportions and visual quality.
+- Display it at an appropriate small size in the game interface.
+- Ensure it is recognizable even when displayed at a small size.
+- Avoid unnecessary effects, shadows, or redesigns that change the original coin artwork.
+
+## Replace the old coin icon in
+
+- Main menu currency balance.
+- Game HUD wherever currency is displayed.
+- Shop and item prices.
+- Rewards and reward popups.
+- Achievements and reward displays.
+- Level completion screens.
+- Multiplayer rewards, if applicable.
+- Any other interface where the old coin icon is used.
+
+## Currency functionality
+
+- Do not change the existing currency logic.
+- Do not change coin balances, earning methods, spending methods, prices, or saving functionality.
+- Only replace and improve the currency icon's visual representation.
+- Ensure the new icon displays properly in all screen sizes and UI layouts.
+- Use the supplied coin image as the actual currency asset, not just a visual placeholder.
+
+# PART 2 — ADD MORE NORMAL FOOD AND FRUIT VARIETIES
+
+Currently, my game mostly uses only an orange as the normal food collectible. I don't want the game to have only one food design.
+
+Add at least 20 visually distinct normal food or fruit items.
+
+## Food variety examples
+
+Include different food designs such as:
+
+- Orange
+- Apple
+- Strawberry
+- Banana
+- Grapes
+- Watermelon
+- Pineapple
+- Pear
+- Cherry
+- Blueberry
+- Mango
+- Peach
+- Lemon
+- Coconut
+- Kiwi
+- Plum
+- Raspberry
+- Dragon fruit
+- Avocado
+- Melon
+
+These are examples. Implement a diverse pool of at least 20 different food items, including the existing orange.
+
+## Food appearance
+
+- Every food item should have a recognizable visual appearance.
+- Do not use only recolored oranges.
+- Each item should have its own shape and design.
+- Use a consistent visual style that matches my game.
+- Food must remain small and easily collectible.
+- Avoid excessively detailed designs that make gameplay cluttered.
+- Do not make the food depend on the player's snake skin.
+- All players should see consistent food designs.
+- Food should be visually distinguishable from special power-ups and the Wild Rat.
+- Use appropriate lightweight rendering assets.
+- The food designs should feel like polished game assets, not realistic photographs.
+
+## Food spawning
+
+- Randomly select from the food variety pool when spawning normal food.
+- Make different food items appear across the map.
+- Avoid repeatedly spawning the same food type whenever possible.
+- Use a balanced randomized selection.
+- Ensure the food system remains lightweight.
+- Do not spawn all food varieties simultaneously.
+- Maintain the existing food spawning, collection, score, and snake-growth systems.
+- Food must spawn in valid locations.
+- Avoid spawning food inside the snake's body, walls, obstacles, or other invalid locations.
+- Ensure the food remains collectible using the existing collection and collision systems.
+
+I want the map to feel more alive with different normal food items instead of seeing only oranges repeatedly.
+
+# PART 3 — ADD MORE FOOD COLLECTION PARTICLE EFFECTS
+
+Currently, the game has only one food collection particle effect. I don't want the same particle effect to appear every time food is collected.
+
+Add at least 15 different food collection particle variations.
+
+## Particle variation examples
+
+Create a variety of lightweight particle styles, such as:
+
+- Small fruit-shaped particles.
+- Tiny circular particles.
+- Tiny leaf particles.
+- Small sparkle particles.
+- Mini star-shaped particles.
+- Small glowing dots.
+- Tiny burst particles.
+- Small polygon-shaped particles.
+- Tiny confetti particles.
+- Fruit-colored particles.
+- Small soft glow particles.
+- Mini floating particles.
+- Small ring-shaped particles.
+- Tiny pixel-style particles.
+- Mixed small fruit-themed particles.
+
+These are design examples. Create at least 15 distinct particle variations.
+
+## Particle appearance and behavior
+
+- The particle effects must match the existing game's visual style.
+- Keep the particles small and lightweight.
+- Avoid excessive particle effects that clutter the screen.
+- Do not make collection effects obstruct the snake or gameplay.
+- Use short, smooth animations.
+- Different food pickups should be able to use different particle variations.
+- Randomly select particle variations when normal food is collected.
+- Avoid repeatedly using the same particle variation whenever possible.
+- Particle effects must not depend on the player's snake skin.
+- Ensure particle effects work across all game modes.
+- Use efficient particle rendering.
+- Automatically remove expired particles.
+- Avoid memory leaks, unnecessary particle accumulation, or performance issues.
+- Preserve the existing food collection animation logic wherever possible, but expand its variety.
+
+The player should experience different collection effects throughout gameplay rather than seeing one repeated particle effect.
+
+# PART 4 — FOOD-BASED SPECIAL COLLECTIBLE SPAWN THRESHOLDS
+
+Implement a progressive eligibility system based on the number of normal food items collected during the current match.
+
+The thresholds should be:
+
+- 10 normal food collected — Magnet becomes eligible to spawn.
+- 20 normal food collected — Speed Boost becomes eligible to spawn.
+- 30 normal food collected — Wild Rat becomes eligible to spawn.
+
+These are eligibility thresholds, not guaranteed spawns.
+
+Special collectibles must spawn rarely and unpredictably. Reaching a threshold must not guarantee an immediate spawn.
+
+## Magnet
+
+After collecting 10 normal food items:
+
+- Magnet spawning becomes eligible.
+- The Magnet may randomly appear on the map.
+- It must not appear immediately every time the player reaches exactly 10 food.
+- Use controlled randomness and spawn cooldowns.
+- Make it rare.
+- When collected, it attracts nearby food for 10 seconds.
+- Use the existing Magnet functionality where already implemented.
+
+## Speed Boost
+
+After collecting 20 normal food items:
+
+- Speed Boost spawning becomes eligible.
+- It may randomly appear on the map.
+- It should be rare.
+- It should not spawn immediately and predictably.
+- When collected, activate the existing or appropriate speed-boost effect for 10 seconds.
+- Restore normal speed when the effect expires.
+- Avoid excessive speed stacking.
+
+## Wild Rat
+
+After collecting 30 normal food items:
+
+- The Wild Rat event becomes eligible.
+- The Rat may randomly appear.
+- It should not appear exactly at food number 30 every time.
+- It should spawn unpredictably after the eligibility threshold.
+- It should roam the map smoothly.
+- It should move at a catchable speed.
+- It should not teleport.
+- It should respect map boundaries.
+- When caught, it grants the special Rat rewards defined in the existing Rat system.
+
+## Threshold rules
+
+- Count normal food pickups, not bonus Rat rewards.
+- Do not let special reward food artificially trigger these thresholds.
+- Do not create infinite Rat spawn loops.
+- Reset match-based thresholds when a new match starts.
+- Keep player progression and achievement data intact.
+- Prevent duplicated special collectible spawning.
+- Do not guarantee special collectibles at their thresholds.
+- Use rarity-based randomized spawning and cooldowns.
+- Avoid spawning multiple copies of the same special collectible simultaneously unless the existing game specifically supports it.
+
+# PART 5 — POWER-UP SPAWNING AND FUNCTIONALITY
+
+Integrate the special collectibles with the existing game architecture.
+
+## Magnet
+
+- Spawn randomly after its 10-food eligibility threshold.
+- Attract food from approximately 5 grid blocks away.
+- Food moves smoothly toward the snake.
+- Magnet duration is 10 seconds.
+- Show a decreasing horizontal timer bar.
+- No numeric countdown.
+- Remove the effect when expired.
+- Prevent duplicate collection.
+
+## Speed Boost
+
+- Spawn randomly after its 20-food eligibility threshold.
+- Activate when collected.
+- Apply the intended speed boost using the existing movement system.
+- Duration: 10 seconds.
+- Restore normal movement speed when expired.
+- Show an appropriate timer indicator if the game already uses power-up indicators.
+- Prevent permanent speed changes.
+
+## Energy Shield
+
+Preserve the existing Energy Shield collectible and functionality.
+
+- Do not remove or replace the existing Shield system.
+- Preserve its collision protection.
+- Preserve its duration and visual effects.
+- Ensure it works alongside Rat protection.
+- Do not allow one protection source to disable another active source prematurely.
+
+## Wild Rat
+
+Preserve the previously defined Wild Rat system.
+
+When caught, the Rat grants:
+
+- Equivalent of 10 normal food rewards.
+- 50% movement-speed boost for 10 seconds.
+- Protection for 10 seconds.
+- White glowing outline around the snake.
+- A shared decreasing Rat-reward timer bar.
+
+The Rat reward must be processed only once and synchronized correctly in multiplayer where supported.
+
+## Special collectible rarity
+
+- Magnet, Speed Boost, and Wild Rat must be rare collectibles.
+- Do not make special collectibles appear constantly.
+- Do not guarantee spawning immediately after reaching their food thresholds.
+- Use a balanced random spawn system.
+- Use appropriate cooldowns and spawn conditions.
+- Prevent duplicate special collectible instances.
+- Ensure special collectibles do not disrupt the normal food spawning system.
+- Ensure rare collectibles remain visually distinguishable from normal fruits.
+- Preserve existing special collectible functionality where already implemented.
+
+# PART 6 — APPLY THE SAME FOOD, PARTICLE AND SPECIAL COLLECTIBLE SYSTEM ACROSS GAME MODES
+
+The food variety, particle variation, special collectible eligibility, and spawning system must work in:
+
+- Normal Play.
+- Play with Bot.
+- Level Mode.
+
+Do not implement three disconnected versions of the system.
+
+Use shared gameplay logic where possible.
+
+## Normal Play
+
+- Normal food variety works.
+- Food collection particles work with multiple variations.
+- Food thresholds work.
+- Magnet spawning works.
+- Speed Boost spawning works.
+- Rat spawning works.
+- Shield functionality works.
+
+## Play with Bot
+
+- Normal food variety works.
+- Food collection particles work with multiple variations.
+- Food thresholds work.
+- Magnet spawning works.
+- Speed Boost spawning works.
+- Rat spawning works.
+- Shield functionality works.
+
+The bot gameplay should remain functional, and special collectibles must work according to the existing bot game architecture.
+
+## Level Mode
+
+- Normal food variety works.
+- Food collection particles work with multiple variations.
+- Food thresholds work.
+- Magnet spawning works.
+- Speed Boost spawning works.
+- Rat spawning works.
+- Shield functionality works.
+
+Level-specific objectives may control difficulty or spawn balancing, but the underlying mechanics should remain consistent.
+
+# PART 7 — ADD 40 NEW LEVELS
+
+Add 40 additional levels to my existing level system.
+
+Do not replace the existing levels.
+
+Preserve all existing level data, completed levels, unlocked levels, player progress, and rewards.
+
+The 40 additional levels should have:
+
+- Different objectives.
+- Gradually increasing difficulty.
+- Proper completion conditions.
+- Appropriate rewards.
+- Unlock progression.
+- Level-specific gameplay challenges.
+
+Do not create 40 identical levels with only different food numbers.
+
+Use different objectives and challenges throughout the progression.
+
+The new food varieties, particles, and special collectibles must integrate into the level system wherever appropriate.
+
+Level-specific spawn balancing may be used, but the shared core systems must remain consistent.
+
+# PART 8 — REDESIGN THE LEVELS UI AS A MAP
+
+I do not want a boring level grid.
+
+I do not want level cards arranged in rows.
+
+I do not want a star-based level selection screen.
+
+I want an immersive, vertically scrolling game-world progression map.
+
+The Levels UI should become an actual map that the player navigates visually.
+
+## Map structure
+
+- Create a winding path.
+- Place level nodes along the path.
+- Make the path curve and change direction.
+- Create different environmental regions.
+- Use a vertically scrolling map.
+- Make the map visually interesting.
+- Keep level nodes compact.
+- Make the map responsive.
+
+## Map regions
+
+Divide the 40 additional levels into four environmental regions.
+
+### Region 1 — Forest
+
+Levels 1–10.
+
+- Green forest environment.
+- Trees.
+- Grass.
+- Natural decorations.
+- Winding pathway.
+
+### Region 2 — Grassland and Rocky Terrain
+
+Levels 11–20.
+
+- Grassland.
+- Rocks.
+- Different environmental details.
+- A visually distinct transition from the forest.
+
+### Region 3 — Desert and Cave
+
+Levels 21–30.
+
+- Desert.
+- Sand.
+- Rocks.
+- Cave sections.
+- Distinct environmental appearance.
+
+### Region 4 — Snow and Final Region
+
+Levels 31–40.
+
+- Snow.
+- Ice.
+- Frozen terrain.
+- Final progression environment.
+
+These are the 40 additional levels. Integrate them with the existing level progression rather than replacing existing levels.
+
+## Level nodes
+
+### Completed levels
+
+- Subtle completed styling.
+- Small completion icon.
+- No star ratings.
+- No large visual decorations.
+
+### Current unlocked level
+
+- Clear visual highlight.
+- Subtle glow or animated border.
+- Easily recognizable as the playable level.
+
+### Locked levels
+
+- Muted styling.
+- Small lock icon.
+- Clearly inaccessible.
+
+## No stars
+
+Do not use a three-star rating system.
+
+Do not display star ratings beneath level numbers.
+
+Do not use stars as a completion rating.
+
+Use completed, current, and locked visual states instead.
+
+# PART 9 — LEVEL SELECTION PANEL
+
+When a player selects an unlocked level node, show a compact panel containing:
+
+- Level number.
+- Level name.
+- Objective.
+- Reward.
+- Play button.
+
+Keep it compact.
+
+Do not cover the whole map.
+
+The player should be able to return to the map easily.
+
+When the Play button is pressed, start the actual selected level using the existing level system.
+
+# PART 10 — MAP NAVIGATION
+
+- The map must scroll vertically.
+- Mouse scrolling must work.
+- Touch scrolling must work where supported.
+- Level nodes must remain correctly positioned.
+- The map path must be visually connected.
+- Focus the player's current unlocked level when the map opens.
+- Avoid forcing the player to scroll from the beginning every time.
+- Keep navigation smooth.
+- Make the map responsive.
+
+# PART 11 — LEVEL UI VISUAL DESIGN
+
+The UI should feel like a proper casual game progression map.
+
+- Environment should occupy most of the screen.
+- Minimal text.
+- Compact level nodes.
+- No oversized panels.
+- No boring grid.
+- No star-rating system.
+- Smooth scrolling.
+- Subtle animation.
+- Clean typography.
+- Good contrast.
+- Modern game-map presentation.
+
+The map itself should be the primary interface.
+
+Do not make it look like a website dashboard.
+
+# PART 12 — PRESERVE THE EXISTING GAME
+
+Before implementing, inspect the existing architecture.
+
+Preserve:
+
+- Existing game modes.
+- Existing food collection logic.
+- Existing food spawning architecture.
+- Existing score system.
+- Existing growth system.
+- Existing snake movement.
+- Existing collision system.
+- Existing power-ups.
+- Existing Magnet.
+- Existing Energy Shield.
+- Existing Rat.
+- Existing multiplayer.
+- Existing bot logic.
+- Existing levels.
+- Existing level progress.
+- Existing player data.
+- Existing rewards.
+- Existing persistence.
+- Existing UI functionality.
+- Existing currency logic.
+- Existing shop.
+- Existing customization.
+- Existing achievements.
+
+Do not rebuild the entire game.
+
+Do not reset player progress.
+
+Do not remove existing features.
+
+Do not redesign unrelated screens.
+
+Integrate the requested updates into the existing architecture.
+
+# PART 13 — IMPLEMENTATION AND TESTING
+
+Before implementing, inspect the existing game architecture and identify the relevant components, systems, data structures, and files.
+
+Then implement the updates.
+
+## Coin icon
+
+- Replace the old currency icon everywhere.
+- Use the supplied snake-themed coin image.
+- Preserve transparency.
+- Ensure correct sizing.
+- Ensure all currency displays use the same asset.
+- Ensure currency functionality remains unchanged.
+
+## Food
+
+- At least 20 distinct normal food varieties.
+- Different food shapes and designs.
+- Random selection.
+- Consistent food design across snake skins.
+- Correct collection.
+- Correct score.
+- Correct growth.
+- No unnecessary food spawning.
+
+## Food particles
+
+- At least 15 distinct food collection particle variations.
+- Random selection of particle variations.
+- Smooth and short animations.
+- Correct cleanup.
+- No unnecessary performance overhead.
+- Works in all game modes.
+
+## Special collectible thresholds
+
+- Magnet eligible after 10 normal foods.
+- Speed Boost eligible after 20 normal foods.
+- Rat eligible after 30 normal foods.
+- Randomized spawning after eligibility.
+- Rare spawn frequency.
+- Cooldowns.
+- No duplicate spawning.
+- No unintended reward-triggered threshold loops.
+
+## Power-ups
+
+- Magnet works.
+- Speed Boost works.
+- Energy Shield works.
+- Rat rewards work.
+- Duration tracking is correct.
+- Timer bars work.
+- Effects expire correctly.
+- Protection sources overlap safely.
+- No permanent effects.
+
+## Game modes
+
+- Normal Play works.
+- Play with Bot works.
+- Level Mode works.
+
+## Levels
+
+- 40 additional levels exist.
+- Existing levels are preserved.
+- Level objectives work.
+- Level progression works.
+- Rewards work.
+- Unlock progression works.
+- Map UI works.
+- Map scrolling works.
+- Level nodes work.
+- Completed/current/locked states work.
+- Play button launches the selected level.
+
+## Final verification
+
+Ensure the game remains playable, responsive, and stable.
+
+Do not leave the requested features as static mockups or placeholder UI.
+
+Implement actual functionality wherever the existing architecture supports it.
+
+# FINAL OBJECTIVE
+
+Upgrade my existing Snake Game with a unique snake-themed currency coin icon, at least 20 normal food varieties, at least 15 food collection particle variations, a shared rare collectible spawning system based on 10/20/30 normal food collection thresholds, functional Magnet, Speed Boost, Energy Shield, and Wild Rat systems, and 40 additional levels presented through an immersive, vertically scrolling, winding game-world map.
+
+The same gameplay mechanics must work in Normal Play, Play with Bot, and Level Mode.
+
+Preserve existing game systems, player progress, currency functionality, game modes, and features.
+
+This is an upgrade to my existing game, not a rebuild.      
+
+
+
+
+-------------------------------------------------
+
+
+
+
+
+
+# UI REDESIGN UPDATE — CUSTOMIZATION, REWARDS, DAILY REWARDS, ACHIEVEMENTS & SPIN WHEEL
+
+Update my existing Snake Game UI. Inspect the existing interface, navigation, scrolling behavior, reward systems, achievements, currency system, customization, and saved player data before making any changes.
+
+Do not rebuild the game. This is a UI and functionality improvement to the existing game. Preserve existing features, systems, player data, and game progress.
+
+# PART 1 — SIMPLIFY THE CUSTOMIZATION UI
+
+Currently, the Customization screen has a top navigation bar containing four categories:
+
+- Skins
+- Backgrounds
+- Music
+- Effects
+
+I don't want this four-category navigation bar at the top of the Customization screen anymore.
+
+## Remove the top category bar
+
+- Remove the entire top navigation bar containing Skins, Backgrounds, Music, and Effects.
+- Remove the four-button category switching UI from the top of the screen.
+- Do not leave empty space where the navigation bar was.
+- Reorganize the existing customization content to use the available screen space more effectively.
+- Make the customization screen more immersive and suitable for fullscreen gameplay users.
+- Preserve the existing skins, backgrounds, music, and effects customization functionality.
+- Do not delete any existing skins, backgrounds, music, effects, purchased items, or selected customization data.
+
+The customization screen should feel cleaner, less crowded, and more optimized for fullscreen users.
+
+# PART 2 — REMOVE THE SOUND PACKS SECTION
+
+Currently, the customization UI contains a Sound Packs section with items such as:
+
+- Classic Arcade Pack.
+- Cyber Synth Pack.
+- Crystal Kinetic Pack.
+- Retro Impact Pack.
+
+I don't want the Sound Packs section anymore.
+
+## Remove Sound Packs
+
+- Remove the entire Sound Packs UI section.
+- Remove the sound-pack selection cards from this section.
+- Remove the Sound Packs title and related section UI.
+- Remove unnecessary descriptions and sound-pack purchase labels from this section.
+- Do not replace this section with another unnecessary section.
+
+Preserve the existing core game sound functionality, sound effects, music, audio settings, and volume controls wherever they are used elsewhere in the game.
+
+Do not break existing audio functionality.
+
+# PART 3 — FIX KEYBOARD SCROLLING AND NAVIGATION
+
+Currently, when scrolling using the keyboard arrow keys, the UI sometimes moves incorrectly or navigates sideways instead of scrolling in the intended direction.
+
+I want the keyboard scrolling and navigation to work properly.
+
+## Down Arrow
+
+When the player presses the Down Arrow key:
+
+- The interface should scroll downward only.
+- It should not move sideways.
+- It should not switch to another category.
+- It should not select another unrelated button.
+- It should not trigger multiple scroll movements for a single key press.
+- The scrolling should be smooth and predictable.
+
+## Up Arrow
+
+When the player presses the Up Arrow key:
+
+- The interface should scroll upward only.
+- It should not move sideways.
+- It should not switch to another category.
+- It should not trigger multiple scroll movements for a single key press.
+
+## Left and Right Arrow Keys
+
+When the player presses the Left or Right Arrow key:
+
+- Horizontal scrolling should only happen when the interface actually supports horizontal scrolling.
+- If the content is vertically scrollable, the arrow keys must not accidentally switch sections or cause unintended horizontal movement.
+- Do not let horizontal scrolling interfere with vertical scrolling.
+- If a horizontal carousel exists, the Left and Right Arrow keys should navigate that carousel only when it is focused or active.
+
+## Keyboard navigation behavior
+
+- Prevent accidental multiple navigation actions from a single key press.
+- Avoid uncontrolled key-repeat behavior.
+- Ensure keyboard focus is handled correctly.
+- Prevent arrow-key input from triggering unrelated game controls when navigating menus.
+- Maintain proper keyboard navigation for buttons, menu items, and selection panels.
+- Use smooth, controlled scrolling.
+- Ensure the behavior works in fullscreen mode.
+- Ensure the behavior works with the existing keyboard controls and game menu system.
+
+The keyboard navigation must feel responsive, controlled, and predictable.
+
+# PART 4 — REDESIGN THE REWARDS SECTION
+
+Currently, the Rewards section contains a Rewards History section, which I don't want.
+
+Remove the Rewards History section completely.
+
+I want the Rewards section to be redesigned into three main buttons only.
+
+When the player enters the Rewards section, display these three options:
+
+1. Daily Rewards.
+2. Achievements.
+3. Spin the Wheel.
+
+Each of these three buttons must have its own recognizable icon.
+
+## Rewards main screen design
+
+- Display only these three main reward buttons.
+- Use recognizable icons for each button.
+- Daily Rewards should have a calendar or gift-style icon.
+- Achievements should have a trophy or achievement-style icon.
+- Spin the Wheel should have a wheel-style icon.
+- Use compact, clean, modern buttons.
+- Make the three buttons visually balanced.
+- Do not make the buttons excessively large.
+- Use clear visual hierarchy.
+- Use appropriate spacing.
+- Make the UI look like a professional casual-game interface.
+- Use the existing game's visual theme.
+- Do not create excessively long button names.
+- The button name for Achievements must simply be "Achievements".
+- Do not use "Achievements in the Level" or other long labels.
+- Each button must open its actual respective section.
+
+Remove Rewards History entirely.
+
+Do not add another Rewards History button.
+
+# PART 5 — REDESIGN THE DAILY REWARDS UI
+
+The existing Daily Rewards UI is too basic and has poor visual hierarchy.
+
+I want the Daily Rewards screen to feel like a proper game reward system with an attractive, clear, and visible layout.
+
+## Visual hierarchy
+
+- The Daily Rewards title must be clearly visible.
+- The current daily reward should be the primary focus.
+- The reward items should be displayed visually rather than using plain text.
+- Use recognizable reward icons.
+- Display the reward amount clearly.
+- Make the current day's reward easy to identify.
+- Make claimed, available, and upcoming rewards visually distinguishable.
+- Use attractive reward cards without making them excessively large.
+- Use appropriate spacing.
+- Use a clean layout.
+- Use the game's existing visual style.
+- Improve contrast and visibility.
+- Avoid a basic list-only layout.
+
+## Daily reward functionality
+
+- Preserve the existing daily reward system wherever it already exists.
+- Ensure rewards can be claimed correctly.
+- Prevent duplicate claims for the same daily reward.
+- Preserve the existing saving and persistence system.
+- Ensure the daily reward progress is saved.
+- Ensure the daily reward system does not reset incorrectly.
+- Keep the reward claim button clearly visible when the reward is available.
+- Show a clear claimed state after the reward has been claimed.
+
+Improve the visual design and hierarchy without breaking the existing daily reward functionality.
+
+# PART 6 — ADD 20 NEW HARD ACHIEVEMENTS
+
+I want to add 20 additional hard achievements to the existing Achievements section.
+
+These should be challenging achievements that take time, skill, consistency, or difficult gameplay to complete.
+
+Do not make these achievements easy to complete.
+
+## Achievement requirements
+
+- Add 20 additional achievements.
+- Make them genuinely difficult.
+- Use different gameplay challenges.
+- Avoid repeating the same achievement with different numbers.
+- Use achievements involving survival, skill, progression, multiplayer, food collection, level completion, difficult challenges, and other gameplay mechanics where technically supported.
+- Ensure the achievement conditions are actual gameplay conditions.
+- Do not use fake achievements that are only static UI.
+- Make the achievement titles short and memorable.
+- Use compact achievement descriptions.
+- Use recognizable achievement icons.
+- Clearly show locked and unlocked states.
+- Make the achievements visually appealing.
+- Ensure achievement progress is tracked correctly where applicable.
+- Preserve all existing achievements.
+
+## Reward for new achievements
+
+Each of these 20 new hard achievements must reward:
+
+<text weight="medium">200 coins per achievement.</text>
+
+- Grant exactly 200 coins when an eligible achievement is completed.
+- Ensure the reward is granted only once per achievement.
+- Prevent duplicate reward claims.
+- Use the existing currency system.
+- Display the snake-themed coin icon wherever the achievement reward is shown.
+- Show a clear reward notification when an achievement is unlocked.
+- Save achievement completion and reward claims correctly.
+- Do not reset existing achievement progress.
+
+## Achievement difficulty
+
+The new achievements should be substantially harder than basic achievements.
+
+Create challenges that require meaningful effort and skill, such as difficult level completion, longer survival, advanced gameplay performance, challenging multiplayer accomplishments, cumulative progress, and other demanding objectives supported by the game.
+
+Do not make all 20 achievements dependent on a single type of gameplay.
+
+# PART 7 — ADD A SPIN THE WHEEL REWARD SYSTEM
+
+Add a new Spin the Wheel section inside the Rewards section.
+
+The Rewards main screen must contain the Spin the Wheel button with its own recognizable icon.
+
+When the player enters Spin the Wheel, display an attractive, interactive reward wheel.
+
+## Spin Wheel design
+
+- Create a visually attractive circular reward wheel.
+- Make the wheel feel like a proper game reward feature.
+- Divide the wheel into clearly distinguishable reward segments.
+- Use attractive but balanced colors.
+- Display recognizable icons on the wheel segments.
+- Keep reward labels readable.
+- Use smooth spinning animation.
+- Add a clearly visible Spin button.
+- Add a pointer indicating the winning segment.
+- Show the winning reward after the wheel stops.
+- Display a reward popup.
+- Use a smooth animation when the reward is awarded.
+- Ensure the wheel is responsive and suitable for fullscreen mode.
+
+## Spin Wheel rewards
+
+The wheel should contain different reward categories:
+
+- One Skin reward.
+- One Background reward.
+- Coin reward bundles of different amounts.
+
+Coin reward examples:
+
+- 50 coins.
+- 100 coins.
+- 150 coins.
+- Other balanced coin reward amounts if appropriate.
+
+The skin and background rewards must use actual unlockable items from the existing game customization system where supported.
+
+The coin rewards must use the existing currency system.
+
+## Spin Wheel reward rules
+
+- The wheel must actually award the reward corresponding to the segment where it stops.
+- Do not award a different reward from the displayed winning segment.
+- Prevent duplicate reward processing.
+- Save the awarded rewards properly.
+- If a player wins an already-owned skin or background, handle it properly using the existing reward architecture or an appropriate alternative reward.
+- Do not silently discard duplicate rewards.
+- Ensure rewards are properly added to player data.
+- Ensure the spin animation and reward processing are synchronized.
+
+# PART 8 — DAILY SPIN SYSTEM
+
+The player should receive daily spins.
+
+## Daily spin functionality
+
+- Give players daily spin opportunities.
+- Allow the player to use the available daily spins on the Spin the Wheel screen.
+- Display the number of available spins clearly.
+- Ensure the player can understand how many spins are remaining.
+- Prevent unlimited spins through repeated button presses.
+- Prevent multiple rewards from being granted from a single spin.
+- Save spin availability and claim data correctly.
+- Ensure daily spin availability updates correctly based on the existing saving and daily-reset architecture.
+- Do not reset daily spins incorrectly.
+- Prevent the player from claiming multiple daily spin allowances during the same daily cycle.
+- Do not make the spin button available when no spins remain.
+- Clearly display when the player has used all daily spins.
+- Make the daily spin system reliable.
+
+The Spin the Wheel section should feel exciting but balanced.
+
+# PART 9 — UI CONSISTENCY AND VISUAL QUALITY
+
+All the redesigned screens must follow a consistent visual style.
+
+## UI design
+
+- Modern casual-game UI.
+- Smooth animations.
+- Clear visual hierarchy.
+- Compact and balanced layouts.
+- Recognizable icons.
+- Proper typography.
+- Good contrast.
+- Consistent spacing.
+- Appropriate panel sizing.
+- Avoid oversized panels.
+- Avoid unnecessary text.
+- Avoid clutter.
+- Avoid excessive glow effects.
+- Avoid excessively bright colors everywhere.
+- Preserve the existing game's visual identity.
+- Ensure the UI works in fullscreen mode.
+- Ensure responsive layouts.
+
+The Rewards UI must not look like a website dashboard.
+
+The Customization UI must not look overcrowded.
+
+The Daily Rewards screen must not look like a plain list.
+
+The Achievements screen must not look like a basic text table.
+
+The Spin the Wheel screen must feel like a real interactive game feature.
+
+# PART 10 — PRESERVE EXISTING GAME FUNCTIONALITY
+
+Before implementing, inspect the existing architecture.
+
+Preserve:
+
+- Existing game modes.
+- Existing gameplay.
+- Existing controls.
+- Existing snake movement.
+- Existing score system.
+- Existing growth system.
+- Existing food system.
+- Existing power-ups.
+- Existing multiplayer.
+- Existing bot gameplay.
+- Existing level progression.
+- Existing level map.
+- Existing player progress.
+- Existing currency balance.
+- Existing currency functionality.
+- Existing shop.
+- Existing skins.
+- Existing backgrounds.
+- Existing achievements.
+- Existing daily reward functionality.
+- Existing music functionality.
+- Existing sound effects.
+- Existing audio settings.
+- Existing player data.
+- Existing persistence.
+- Existing menu navigation.
+
+Do not rebuild the game.
+
+Do not reset player progress.
+
+Do not remove unrelated features.
+
+Do not modify unrelated game systems.
+
+Only implement the requested UI changes and new reward features, while integrating them correctly into the existing game.
+
+# PART 11 — IMPLEMENTATION AND TESTING
+
+Before making changes:
+
+- Inspect the existing UI architecture.
+- Inspect the customization system.
+- Inspect the rewards system.
+- Inspect the daily rewards system.
+- Inspect the achievements system.
+- Inspect the currency system.
+- Inspect the spin and persistence architecture if present.
+- Inspect keyboard navigation and scrolling.
+- Identify the relevant components and files.
+
+Then implement the updates.
+
+## Customization testing
+
+- Top four-category navigation bar is removed.
+- Skins functionality is preserved.
+- Background functionality is preserved.
+- Music functionality is preserved.
+- Effects functionality is preserved.
+- Sound Packs section is removed.
+- Core audio functionality remains intact.
+- UI works in fullscreen.
+
+## Keyboard navigation testing
+
+- Down Arrow scrolls downward only.
+- Up Arrow scrolls upward only.
+- Left/Right behave correctly when horizontal navigation is supported.
+- No unintended horizontal movement.
+- No unintended category switching.
+- No uncontrolled repeated navigation.
+- Keyboard navigation works correctly.
+- Scrolling is smooth.
+
+## Rewards testing
+
+- Rewards History is removed.
+- Rewards screen has only Daily Rewards, Achievements, and Spin the Wheel buttons.
+- Each button has its own icon.
+- Each button opens the correct section.
+
+## Daily Rewards testing
+
+- Reward display works.
+- Claim functionality works.
+- Claiming is saved.
+- Duplicate claims are prevented.
+- Daily progress is maintained.
+
+## Achievements testing
+
+- 20 new hard achievements are added.
+- Achievement progress works.
+- Achievement unlocks work.
+- Each new achievement rewards 200 coins.
+- Rewards are granted only once.
+- Achievement progress is saved.
+
+## Spin Wheel testing
+
+- Wheel spins correctly.
+- Spin animation works.
+- Winning segment matches the awarded reward.
+- Coin rewards are awarded correctly.
+- Skin rewards work.
+- Background rewards work.
+- Daily spins work.
+- Spin availability is saved.
+- Duplicate spin rewards are prevented.
+- Reward popup works.
+
+## Final testing
+
+Ensure the updated UI and functionality work correctly with the existing game.
+
+Do not leave the new features as static mockups.
+
+Implement actual functionality wherever the existing architecture supports it.
+
+# FINAL OBJECTIVE
+
+Improve my existing Snake Game by removing the top category bar and Sound Packs section from Customization, fixing directional keyboard scrolling, removing Rewards History, redesigning the Rewards screen into three icon-based buttons (Daily Rewards, Achievements, and Spin the Wheel), improving the Daily Rewards UI visual hierarchy, adding 20 challenging achievements worth 200 coins each, and introducing a functional Spin the Wheel system with daily spins, skin rewards, background rewards, and different coin bundles.
+
+Preserve existing game systems, player progress, currency, audio functionality, customization, and gameplay.
+
+This is an update to my existing game, not a rebuild. 
+
+
+
+
+
+
+
+
+
+
+---------------------------------------------------
+
+
+
+
+
+
+
+# MASTER UPDATE PROMPT — SNAKE GAME COSMETIC SHOP, 50 NEW SKINS, 3 INDEPENDENT ABILITIES & 20 ADDITIONAL BACKGROUND MUSIC TRACKS
+
+Upgrade my existing Snake Game by implementing the Cosmetic Shop upgrade, 30 additional Regular Snake Skins, 20 Premium Snake Skins, 3 independently controlled Premium abilities, and 20 additional background music tracks.
+
+This is a major addition to my existing game, NOT a complete rebuild.
+
+Before making any changes, inspect the existing game architecture, Customization UI, Cosmetic Shop, snake rendering, skin inventory, currency system, purchasing system, abilities, game modes, music player, audio architecture, settings, saved preferences, player data, multiplayer synchronization and persistence.
+
+Do not remove, reset, replace or unnecessarily modify existing systems.
+
+---
+
+# PART 1 — REDESIGN THE COSMETIC SHOP UI
+
+Currently, the Cosmetic Shop has a different layout from my existing Customization screen. I don't want this.
+
+I want the Cosmetic Shop to use the EXACT SAME UI DESIGN, layout, visual hierarchy, snake preview system, item layout, scrolling behavior and presentation as the existing Snake Customization screen.
+
+## Use the existing Customization screen as the reference
+
+Inspect my existing Customization UI and reuse its actual components, layout, rendering, preview system and styling wherever possible.
+
+The Cosmetic Shop should match the Customization screen in:
+
+- Large snake preview area.
+- Snake positioning and proportions.
+- Snake preview animation.
+- Preview background and presentation.
+- Skin item layout.
+- Skin card design.
+- Preview selection behavior.
+- Scrolling behavior.
+- Typography.
+- Spacing.
+- Borders and panels.
+- UI alignment.
+- Fullscreen layout.
+- Responsive behavior.
+- Keyboard navigation.
+- Overall visual hierarchy.
+
+Do not create a new unrelated UI design for the Cosmetic Shop.
+
+Do not make the shop look like a website product catalog.
+
+Do not use the current basic shop layout if it differs from the existing Customization screen.
+
+## Shop-specific functionality
+
+The Cosmetic Shop must still be a purchasing interface.
+
+- Display skins available for purchase.
+- Display owned skins.
+- Display locked skins.
+- Display skin prices.
+- Display the existing snake-themed currency icon.
+- Allow the player to preview a skin before purchasing.
+- Use the same large snake preview area as the Customization screen.
+- Show a clear BUY button for unowned skins.
+- Show an OWNED state for purchased skins.
+- Show an EQUIPPED state where appropriate.
+- Do not automatically equip a skin after purchasing unless the existing shop behavior or explicit selection requires it.
+- Allow the player to browse skins without purchasing them.
+- Allow the player to preview skins smoothly.
+- Preserve the existing wallet and currency functionality.
+
+The Customization screen is for selecting and equipping owned skins.
+
+The Cosmetic Shop is for browsing, previewing, purchasing and unlocking skins.
+
+Both screens must share the same visual design and preview system.
+
+---
+
+# PART 2 — ADD 30 ADDITIONAL REGULAR SNAKE SKINS
+
+Add 30 new regular snake skins to the existing Cosmetic Shop.
+
+These 30 skins must be additional skins. Do not replace, delete, rename or modify existing skins unnecessarily.
+
+## Skin design requirements
+
+Create 30 genuinely distinct skins.
+
+Each skin should have a different visual identity using combinations of:
+
+- Color combinations.
+- Patterns.
+- Stripes.
+- Gradients.
+- Textures.
+- Body segment styles.
+- Decorative details.
+- Subtle animations where appropriate.
+
+Do not simply create 30 recolored versions of the same snake.
+
+Do not use the same pattern with only a different color.
+
+The skins should look like professionally designed casual-game snake skins.
+
+## Regular skin themes
+
+Use these ideas as inspiration:
+
+1. Lava Serpent.
+2. Ice Crystal.
+3. Toxic Green.
+4. Galaxy.
+5. Pixel Snake.
+6. Rainbow Flow.
+7. Shadow Snake.
+8. Neon Circuit.
+9. Marble.
+10. Lightning.
+11. Candy Stripe.
+12. Golden Stripe.
+13. Ocean Wave.
+14. Forest Camo.
+15. Glitch Snake.
+16. Holographic.
+17. Sakura.
+18. Firefly.
+19. Chrome.
+20. Meteor.
+21. Arctic Frost.
+22. Midnight Blue.
+23. Desert Sand.
+24. Jungle Pattern.
+25. Bubble Pop.
+26. Crimson Scale.
+27. Electric Purple.
+28. Emerald Scale.
+29. Cosmic Dust.
+30. Solar Flare.
+
+These are additional skins, not replacements for existing skins.
+
+## Preview functionality
+
+- Every new skin must have a proper preview.
+- The large preview area must update when the player selects a skin.
+- Preview animations should work smoothly.
+- Previewing must not modify the player's equipped skin.
+- Purchasing must not automatically change the equipped skin unless explicitly intended by the existing system.
+- Ensure skins render correctly in gameplay.
+- Ensure skins work with the existing snake rendering architecture.
+
+---
+
+# PART 3 — CREATE A PREMIUM SKINS SECTION
+
+Add a separate PREMIUM section inside the Cosmetic Shop.
+
+This Premium section must contain 20 additional Premium snake skins.
+
+Do not replace the regular skins section.
+
+The Premium section should be clearly distinguished from regular skins while using the same overall Cosmetic Shop UI design.
+
+## Premium section design
+
+- Add a clear PREMIUM section label.
+- Display 20 Premium skins.
+- Use the same large snake preview system.
+- Use the same skin item layout as the existing Customization UI.
+- Display coin prices clearly.
+- Use the existing snake-themed currency icon.
+- Allow previewing before purchase.
+- Display locked, owned and equipped states correctly.
+- Use premium visual designs and effects.
+- Make the Premium section visually attractive without excessive glow.
+- Ensure the UI remains compact and responsive.
+- Ensure the section works in fullscreen.
+- Preserve existing shop navigation and menu behavior.
+
+## Premium skin visual quality
+
+Premium skins should feel more special than regular skins.
+
+Use more elaborate combinations of:
+
+- Unique patterns.
+- Animated textures.
+- Metallic finishes.
+- Particle effects.
+- Glow effects.
+- Distinctive body segment designs.
+- Special visual trails.
+- Animated highlights.
+- Unique preview animations.
+
+Do not make all Premium skins look identical.
+
+Do not rely only on recoloring.
+
+---
+
+# PART 4 — PREMIUM SKIN PRICING
+
+Add 20 Premium skins with prices ranging from 500 coins to 5,000 coins.
+
+Use the following exact pricing distribution:
+
+| Price | Number of Premium skins |
+|---|---:|
+| 500 coins | 2 |
+| 750 coins | 2 |
+| 1,000 coins | 2 |
+| 1,250 coins | 2 |
+| 1,500 coins | 2 |
+| 2,000 coins | 2 |
+| 2,500 coins | 2 |
+| 3,000 coins | 1 |
+| 3,500 coins | 1 |
+| 4,000 coins | 1 |
+| 4,500 coins | 1 |
+| 5,000 coins | 2 |
+| TOTAL | 20 |
+
+## Pricing functionality
+
+- Use the existing currency system.
+- Use the existing wallet.
+- Use the existing coin icon.
+- Do not create a new currency.
+- Do not change existing coin earning functionality.
+- Do not change existing coin balances.
+- Do not modify unrelated shop prices.
+- Ensure purchasing deducts the correct amount.
+- Prevent purchasing when the player has insufficient coins.
+- Prevent duplicate purchases.
+- Save purchased skins correctly.
+- Preserve purchases after restarting the game.
+- Display the correct price for each skin.
+- Display the OWNED state after purchase.
+- Do not deduct coins more than once from a single purchase.
+- Ensure purchasing and reward processing cannot be triggered repeatedly through uncontrolled clicks.
+
+The Premium skins must be genuinely unlockable using the existing currency system.
+
+---
+
+# PART 5 — ADD THREE PREMIUM SPECIAL ABILITY SKINS
+
+Among the 20 Premium skins, create three specially designed ability-bearing Premium skins.
+
+These skins unlock:
+
+1. Infinite Magnet.
+2. Eternal Shield.
+3. Double Bites.
+
+The ability unlocks must be connected to the actual purchase and unlock system.
+
+## Special ability skin requirements
+
+- Create three unique Premium skins associated with these abilities.
+- Give each skin a distinctive visual identity.
+- Clearly display its ability.
+- Display a short ability description.
+- Display an ability label on the skin card.
+- Show ability details in the large preview area.
+- Make it clear to the player what the skin unlocks before purchasing.
+- Do not make ability information hidden.
+- Do not unlock the ability simply by previewing the skin.
+- Unlock the associated ability only after the actual purchase has been successfully completed.
+- Save the ability unlock permanently in the player's progression data.
+- Do not require the player to equip that skin to use its unlocked ability.
+- Keep ability unlocks separate from skin equip selection.
+
+The three special skins should be part of the 20 Premium skins, not additional skins outside the total.
+
+Use higher Premium prices for these special skins, appropriate to their ability value, including prices in the 4,000–5,000 coin range.
+
+---
+
+# PART 6 — PREMIUM ABILITY 1: INFINITE MAGNET
+
+Create the Infinite Magnet ability.
+
+## Functionality
+
+- Automatically attracts normal food toward the player snake.
+- Food attraction range: 5 grid blocks from the snake.
+- When normal food enters the attraction range, it should smoothly move toward the snake.
+- The food should be collected through the existing food collection system.
+- The ability must not spawn additional physical food objects.
+- The ability should work without a duration timer while enabled in supported game modes.
+- The ability should not require repeatedly collecting Magnet power-ups.
+- The player can manually turn the ability ON or OFF from Ability Settings.
+- The ability should remain active until the player turns it OFF, subject to mode restrictions.
+- Use smooth attraction movement.
+- Avoid sudden teleportation of food.
+- Avoid food attraction causing invalid collision or spawning behavior.
+- Prevent food from being collected twice.
+- Avoid interfering with the existing food spawning system.
+- Avoid interfering with existing power-ups.
+- Preserve existing normal food collection logic.
+
+## Visual feedback
+
+- Use a subtle visual indication when Magnet is active.
+- Nearby food should visibly move toward the snake.
+- Avoid excessive particle effects.
+- Ensure the ability does not cause rendering performance issues.
+- Ensure the visual indicator is clear but not distracting.
+
+---
+
+# PART 7 — PREMIUM ABILITY 2: ETERNAL SHIELD
+
+Create the Eternal Shield ability.
+
+This ability provides ongoing access to collision protection while enabled, with a cooldown between protection activations rather than a permanently unbreakable shield.
+
+## Functionality
+
+- The player unlocks Eternal Shield through the associated Premium skin purchase.
+- The player can turn the ability ON or OFF from Ability Settings.
+- When enabled, the shield automatically protects against one eligible collision.
+- After absorbing an eligible collision, the protection enters a cooldown.
+- The ability should recharge automatically after the cooldown.
+- The player should not need to repeatedly purchase or collect Shield power-ups to recharge this ability.
+- The ability should not have a permanent-duration expiration while enabled.
+- The cooldown should prevent continuously absorbing collisions without a limit.
+- Ensure protection is correctly handled in the existing collision system.
+- Avoid duplicate collision protection processing.
+- Ensure the cooldown is saved or managed according to the existing match and ability architecture.
+- Ensure disabling the ability correctly removes its protection state.
+- Ensure the ability does not interfere with existing Shield power-ups.
+
+## Visual feedback
+
+- Display a subtle shield visual when protection is available.
+- Display an appropriate cooldown visual when protection has been used.
+- Use a clear ability indicator.
+- Use a visual effect when a collision is successfully absorbed.
+- Avoid excessive effects.
+- Ensure shield visuals follow the snake correctly.
+
+## Game-mode restrictions
+
+In competitive multiplayer, do not grant permanent or unlimited collision immunity.
+
+If the existing game has competitive multiplayer, implement a balanced multiplayer-compatible shield rule or disable the ability in competitive multiplayer.
+
+Do not make the player permanently invincible.
+
+---
+
+# PART 8 — PREMIUM ABILITY 3: DOUBLE BITES
+
+Create the Double Bites ability.
+
+This ability makes one normal food pickup provide the equivalent of two normal food rewards.
+
+## Functionality
+
+- When the snake collects one normal food item, it receives the equivalent of two normal food rewards instead of one.
+- One physical food pickup must remain one physical pickup.
+- The ability must not spawn a second physical food object.
+- The ability should affect the existing food reward calculation.
+- The ability should use the existing scoring and growth architecture.
+- The ability should be manually controlled using the ON/OFF toggle in Ability Settings.
+- The ability should remain active until the player turns it OFF in supported game modes.
+- Do not create infinite reward loops.
+- Do not trigger food collection twice.
+- Do not double-count physical food pickups.
+- Preserve existing scoring and growth rules wherever possible.
+- Do not artificially count bonus rewards as separate physical pickups toward the 10/20/30 normal-food thresholds for Magnet, Speed Boost or Wild Rat eligibility.
+- Keep the distinction between physical food collection and bonus food rewards.
+- Ensure the ability does not interfere with other power-ups.
+
+## Visual feedback
+
+- Display a small visual indicator when Double Bites is enabled.
+- Use a subtle effect when a normal food pickup grants the double reward.
+- Avoid excessive animations.
+- Ensure the reward notification is clear.
+
+## Game-mode restrictions
+
+In competitive multiplayer, disable Double Bites or implement a balanced multiplayer rule.
+
+Do not allow the ability to unfairly multiply competitive rewards.
+
+---
+
+# PART 9 — ADD A NEW ABILITIES SECTION IN SETTINGS
+
+Add a new section inside the existing Settings screen named:
+
+ABILITIES
+
+This section must allow players to control the abilities they have unlocked.
+
+## Settings navigation
+
+- Add a new Abilities category or settings section.
+- Use a recognizable abilities-style icon.
+- Integrate it into the existing Settings navigation.
+- Preserve existing settings categories.
+- Do not replace the current settings system.
+- Do not remove unrelated settings.
+- Ensure the new section fits the existing UI style.
+- Ensure the section works in fullscreen.
+- Ensure keyboard navigation works correctly.
+
+## Ability Settings UI
+
+Display the player's unlocked abilities as separate compact cards or rows.
+
+Each unlocked ability must contain:
+
+- Ability icon.
+- Ability name.
+- Short description.
+- ON/OFF switch.
+- Unlock status.
+- Clear active or disabled state.
+- Cooldown state if applicable.
+
+The three abilities must appear as:
+
+### Infinite Magnet
+
+Attracts normal food within 5 grid blocks.
+
+### Eternal Shield
+
+Absorbs an eligible collision and recharges after a cooldown.
+
+### Double Bites
+
+One normal food pickup provides the equivalent of two normal food rewards.
+
+## Toggle functionality
+
+- Each ability must have its own ON/OFF toggle.
+- ON means the ability is enabled in supported game modes.
+- OFF means the ability is disabled.
+- Turning an ability OFF must correctly stop its effect.
+- Turning an ability ON must activate its effect where supported.
+- Do not require the player to equip the ability-bearing skin.
+- Do not require the player to keep the Premium skin equipped.
+- Ability unlocks must be permanently associated with the player's account or saved player data.
+- Only unlocked abilities may be toggled.
+- Locked abilities must not be activated.
+- Ensure toggle state is saved.
+- Preserve toggle state after restarting the game.
+- Avoid accidentally toggling abilities while the game is running or while navigating unrelated UI.
+- Ensure toggles work with keyboard navigation, mouse and supported input methods.
+
+## Ability independence
+
+The abilities must be independent of the currently equipped snake skin.
+
+Example:
+
+1. The player purchases the Premium Infinite Magnet skin.
+2. The Infinite Magnet ability is permanently unlocked.
+3. The player equips a different regular snake skin.
+4. The player opens Settings → Abilities.
+5. The player turns Infinite Magnet ON.
+6. Infinite Magnet works in supported modes even while a different snake skin is equipped.
+
+The same independence must apply to Eternal Shield and Double Bites.
+
+Equipping a skin must not automatically turn an ability ON or OFF.
+
+Purchasing a skin must unlock the associated ability but must not automatically activate it.
+
+---
+
+# PART 10 — PREMIUM ABILITY VISUAL IDENTIFICATION
+
+The three special Premium skins must be visually recognizable as ability-bearing skins.
+
+## Infinite Magnet skin
+
+- Use a distinct magnet-inspired design.
+- Use a subtle attraction or magnetic visual effect.
+- Make the design recognizable.
+- Do not make the effect excessively distracting.
+
+## Eternal Shield skin
+
+- Use a distinctive shield-inspired design.
+- Use a subtle protective aura.
+- Ensure the design is visually unique.
+- Do not make the player look permanently invincible.
+
+## Double Bites skin
+
+- Use a food or multiplier-inspired design.
+- Use a distinctive body pattern.
+- Use subtle reward-related visual effects.
+- Ensure it is recognizable without excessive decoration.
+
+The special skin appearance must not be the only way to use the ability.
+
+The ability must remain independently unlocked and controlled through Settings.
+
+---
+
+# PART 11 — SHOP UI STATES
+
+Implement proper states for every skin.
+
+## Locked
+
+- Display the price.
+- Display the coin icon.
+- Display the BUY button.
+- Allow previewing.
+- Do not allow equipping.
+
+## Owned
+
+- Display OWNED.
+- Allow equipping through the existing Customization system.
+- Allow previewing.
+- Do not charge again.
+
+## Equipped
+
+- Display EQUIPPED where appropriate.
+- Preserve existing equipped skin functionality.
+
+## Premium ability skin
+
+- Display the Premium label.
+- Display the associated ability label.
+- Display a short ability description.
+- Display the price.
+- Allow previewing.
+- Display the purchase state.
+- Clearly explain that purchase unlocks the ability permanently.
+- Do not automatically activate the ability.
+
+## Insufficient coins
+
+- Prevent the purchase.
+- Do not deduct any coins.
+- Display a clear, appropriate notification.
+- Do not crash or reset the shop.
+- Do not create a negative balance.
+
+---
+
+# PART 12 — ADD 20 ADDITIONAL BACKGROUND MUSIC TRACKS
+
+Upgrade my existing Snake Game music system by adding 20 additional background music tracks.
+
+This is an addition to the existing music system, NOT a replacement.
+
+Before making changes, inspect the existing music system, audio player, music settings, music selection UI, audio loading architecture, saved preferences, game modes and existing background music.
+
+Preserve and reuse the existing music player, music selection system and audio architecture wherever possible.
+
+## 20 additional background music tracks
+
+Add 20 genuinely different background music tracks. Each track must have its own musical identity, emotion, tempo, rhythm, atmosphere and sound design.
+
+Do not create 20 tracks that sound nearly identical.
+
+Do not simply change the pitch, volume or tempo of the same music track and call it a new track.
+
+Create or integrate original, appropriately licensed or otherwise usable game music assets. Do not use copyrighted commercial songs.
+
+### Track 1 — Chill Lo-Fi
+
+- Emotion: Relaxed, peaceful, comfortable.
+- Tempo: Slow.
+- Style: Lo-fi instrumental with soft drums, warm bass and mellow melodic elements.
+- Gameplay feeling: Relaxed casual gameplay.
+
+### Track 2 — Happy Arcade
+
+- Emotion: Cheerful, playful, joyful.
+- Tempo: Medium-fast.
+- Style: Bright arcade-inspired instrumental with playful rhythmic patterns.
+- Gameplay feeling: Fun and lighthearted gameplay.
+
+### Track 3 — Neon Rush
+
+- Emotion: Exciting, futuristic, energetic.
+- Tempo: Fast.
+- Style: Electronic music with synths, rhythmic bass and energetic beats.
+- Gameplay feeling: High-energy arcade gameplay.
+
+### Track 4 — Deep Focus
+
+- Emotion: Focused, peaceful, concentrated.
+- Tempo: Slow to medium.
+- Style: Minimal electronic ambient music with subtle rhythmic elements.
+- Gameplay feeling: Concentration and longer gameplay sessions.
+
+### Track 5 — Hyper Beat
+
+- Emotion: Intense, exciting, adrenaline-filled.
+- Tempo: Very fast.
+- Style: Fast electronic instrumental with energetic percussion and rhythmic synths.
+- Gameplay feeling: Intense gameplay.
+
+### Track 6 — Tropical Bounce
+
+- Emotion: Happy, bright, refreshing.
+- Tempo: Medium-fast.
+- Style: Tropical-inspired electronic instrumental with light percussion and cheerful melodies.
+- Gameplay feeling: Bright, playful gameplay.
+
+### Track 7 — Dark Pulse
+
+- Emotion: Mysterious, suspenseful, atmospheric.
+- Tempo: Medium.
+- Style: Dark electronic instrumental with deep bass, atmospheric synths and subtle rhythms.
+- Gameplay feeling: Mysterious and immersive gameplay.
+
+### Track 8 — Retro 8-Bit
+
+- Emotion: Nostalgic, playful, arcade-focused.
+- Tempo: Medium-fast.
+- Style: Original retro-inspired electronic music using pixel-game-style musical sounds.
+- Gameplay feeling: Classic arcade nostalgia.
+
+### Track 9 — Cyber Drive
+
+- Emotion: Futuristic, rhythmic, cool.
+- Tempo: Fast.
+- Style: Electronic synth-based instrumental with driving rhythms.
+- Gameplay feeling: Futuristic arcade action.
+
+### Track 10 — Dreamy Clouds
+
+- Emotion: Soft, dreamy, relaxing.
+- Tempo: Slow.
+- Style: Gentle ambient instrumental with soft pads and delicate melodies.
+- Gameplay feeling: Relaxed and peaceful gameplay.
+
+### Track 11 — Boss Rush
+
+- Emotion: Competitive, intense, challenging.
+- Tempo: Fast.
+- Style: Powerful electronic instrumental with strong rhythmic percussion and energetic layers.
+- Gameplay feeling: Challenging gameplay and competitive matches.
+
+### Track 12 — Jungle Groove
+
+- Emotion: Adventurous, rhythmic, lively.
+- Tempo: Medium-fast.
+- Style: Original instrumental using organic percussion, rhythmic bass and jungle-inspired musical textures.
+- Gameplay feeling: Adventure and exploration.
+
+### Track 13 — Electro Pop
+
+- Emotion: Modern, catchy, upbeat.
+- Tempo: Fast.
+- Style: Electronic pop instrumental with catchy melodies and clean rhythmic production.
+- Gameplay feeling: Energetic casual gameplay.
+
+### Track 14 — Midnight Drift
+
+- Emotion: Calm, cool, atmospheric.
+- Tempo: Slow to medium.
+- Style: Smooth electronic instrumental with deep bass, subtle percussion and atmospheric textures.
+- Gameplay feeling: Late-night relaxed gameplay.
+
+### Track 15 — Speed Frenzy
+
+- Emotion: Extremely energetic, intense, exciting.
+- Tempo: Very fast.
+- Style: Fast electronic instrumental with rapid rhythmic percussion and energetic synth layers.
+- Gameplay feeling: High-speed arcade intensity.
+
+### Track 16 — Crystal Ambient
+
+- Emotion: Magical, peaceful, floating.
+- Tempo: Slow.
+- Style: Ambient instrumental with delicate tones, soft textures and gentle musical movement.
+- Gameplay feeling: Calm and magical gameplay.
+
+### Track 17 — Funky Bounce
+
+- Emotion: Playful, groovy, energetic.
+- Tempo: Medium-fast.
+- Style: Funk-inspired instrumental with rhythmic bass, playful percussion and catchy grooves.
+- Gameplay feeling: Fun, rhythm-driven gameplay.
+
+### Track 18 — Storm Chase
+
+- Emotion: Dramatic, tense, thrilling.
+- Tempo: Fast.
+- Style: Dramatic electronic instrumental with powerful rhythms, atmospheric layers and energetic musical progression.
+- Gameplay feeling: Suspenseful and thrilling gameplay.
+
+### Track 19 — Victory Vibes
+
+- Emotion: Triumphant, uplifting, celebratory.
+- Tempo: Medium-fast.
+- Style: Uplifting instrumental with bright melodies, rhythmic percussion and celebratory musical elements.
+- Gameplay feeling: Achievement, success and positive gameplay.
+
+### Track 20 — Cosmic Journey
+
+- Emotion: Epic, adventurous, mysterious.
+- Tempo: Medium.
+- Style: Space-inspired electronic instrumental with atmospheric synths, rhythmic progression and cosmic textures.
+- Gameplay feeling: Immersive cosmic adventure.
+
+## Music UI integration
+
+- Add all 20 additional tracks to the existing background music selection system.
+- Preserve all existing music tracks.
+- Do not replace existing music.
+- Use the existing music selection UI.
+- Do not create an unrelated new music interface.
+- Display the music track name.
+- Display a recognizable music icon.
+- Allow the player to preview a track where supported.
+- Allow the player to select a track.
+- Clearly show the currently selected track.
+- Ensure tracks can be changed without restarting the game.
+- Ensure tracks can be paused and resumed correctly.
+- Ensure tracks work with the existing music volume control.
+- Ensure tracks work with the existing mute functionality.
+- Preserve the player's music selection after restarting the game.
+- Ensure music selection works in fullscreen.
+- Ensure the music UI is smooth and responsive.
+- Avoid overcrowding the music selection screen.
+
+## Music playback requirements
+
+- Implement actual playable music assets, not just track names or placeholder cards.
+- Use original music or music assets that can legally be used in the game.
+- Ensure every track has a distinct musical identity.
+- Avoid repetitive and identical compositions.
+- Use seamless looping where appropriate.
+- Avoid sudden audio cuts when changing tracks.
+- Use smooth transitions or fading when changing music.
+- Avoid unnecessary simultaneous playback of multiple tracks.
+- Ensure the music system does not cause performance issues.
+- Ensure the music system works with the existing game audio architecture.
+- Reuse the existing audio player and music playback system.
+- Do not create a duplicate audio system.
+
+## Music selection and persistence
+
+- Save the player's selected background music using the existing saved-preference or persistence architecture.
+- Ensure music selection survives game restart.
+- Preserve existing music preference data.
+- Do not reset the player's currently selected track during this update.
+- Ensure music selection works across existing game modes.
+- Ensure music selection works when navigating menus.
+- Ensure music playback behaves correctly when entering or exiting gameplay.
+- Ensure pause, resume, mute and volume changes remain functional.
+- Ensure fullscreen transitions do not interrupt or break music playback.
+- Ensure switching tracks does not create duplicate audio instances.
+
+---
+
+# PART 13 — PRESERVE THE EXISTING GAME SYSTEMS
+
+Do not reset, rebuild, remove or unnecessarily modify the existing game.
+
+Preserve:
+
+- Single-player mode.
+- Multiplayer mode.
+- Play with Bot.
+- Level mode.
+- Snake movement.
+- Controls.
+- Camera or game-view behavior.
+- Snake growth.
+- Food spawning.
+- Food collection.
+- Score calculation.
+- Existing power-ups.
+- Magnet.
+- Speed Boost.
+- Shield.
+- Wild Rat.
+- Level progression.
+- Level unlocking.
+- Existing level map.
+- Player profile.
+- Existing player data.
+- Existing currency balance.
+- Currency earning functionality.
+- Currency spending functionality.
+- Shop.
+- Existing skins.
+- Existing backgrounds.
+- Existing music.
+- Existing music player.
+- Existing music selection.
+- Sound effects.
+- Sound settings.
+- Music volume.
+- Mute functionality.
+- Settings.
+- Achievements.
+- Daily Rewards.
+- Spin the Wheel.
+- Existing UI navigation.
+- Existing saving and persistence.
+
+Do not reset player progress.
+
+Do not remove unrelated features.
+
+Do not change unrelated game systems.
+
+Do not create duplicate currency, skin, food, ability, music or persistence systems.
+
+Reuse the existing architecture wherever possible.
+
+---
+
+# PART 14 — IMPLEMENTATION REQUIREMENTS
+
+Before implementation:
+
+- Inspect the existing Customization UI.
+- Inspect the current Cosmetic Shop.
+- Inspect existing skin data.
+- Inspect the snake rendering system.
+- Inspect skin preview functionality.
+- Inspect the currency and wallet system.
+- Inspect shop purchasing.
+- Inspect the existing settings architecture.
+- Inspect the existing ability and power-up architecture.
+- Inspect game modes.
+- Inspect multiplayer synchronization.
+- Inspect persistence and saved player data.
+- Inspect the existing music system.
+- Inspect the existing audio player.
+- Inspect music selection and preview UI.
+- Inspect music volume and mute controls.
+- Inspect music loading and asset architecture.
+- Inspect music preference persistence.
+- Identify the existing components that can be reused.
+
+Then implement the changes using the existing architecture.
+
+## Avoid unnecessary rebuilding
+
+- Do not create a separate snake renderer for the Cosmetic Shop.
+- Do not create a separate currency system.
+- Do not create a separate skin inventory system.
+- Do not create separate food collection logic for Double Bites.
+- Do not duplicate the collision system for Eternal Shield.
+- Do not duplicate the food attraction system for Infinite Magnet.
+- Do not create independent saving systems for the abilities if the existing player data architecture can support them.
+- Do not create separate implementations for every game mode if the existing systems are shared.
+- Do not create a duplicate music player.
+- Do not create a duplicate music settings system.
+- Do not create a duplicate audio architecture.
+- Do not create duplicate music persistence.
+- Do not replace existing music assets or music selection logic unnecessarily.
+
+Extend the existing systems wherever possible.
+
+---
+
+# PART 15 — TESTING REQUIREMENTS
+
+After implementation, test the following.
+
+## Cosmetic Shop
+
+- Cosmetic Shop matches the existing Customization UI.
+- Large snake preview works.
+- Skin previews work.
+- Previewing does not change the equipped skin.
+- Scrolling works.
+- Keyboard navigation works.
+- Fullscreen layout works.
+- Regular skins display correctly.
+- Premium skins display correctly.
+
+## Regular skins
+
+- 30 additional skins are present.
+- Existing skins remain.
+- New skins have distinct designs.
+- All skins render correctly.
+- Preview functionality works.
+- Skins are compatible with gameplay.
+
+## Premium skins
+
+- 20 Premium skins are present.
+- Pricing ranges from 500 to 5,000 coins.
+- Prices match the specified distribution.
+- Skin previews work.
+- Purchasing works.
+- Coins are deducted correctly.
+- Owned state works.
+- Duplicate purchases are prevented.
+- Player progress is saved.
+
+## Infinite Magnet
+
+- Ability unlock works after purchase.
+- Toggle works.
+- OFF disables the effect.
+- ON activates the effect.
+- Attraction range is 5 grid blocks.
+- Food moves smoothly.
+- Food collection works.
+- No duplicate food collection.
+- No invalid food spawning.
+- Multiplayer restrictions are respected.
+
+## Eternal Shield
+
+- Ability unlock works.
+- Toggle works.
+- OFF disables the effect.
+- ON activates the effect.
+- Collision protection works.
+- Cooldown works.
+- Protection does not become permanent immunity.
+- Visual indicators work.
+- Existing Shield power-ups remain functional.
+- Multiplayer restrictions are respected.
+
+## Double Bites
+
+- Ability unlock works.
+- Toggle works.
+- OFF disables the effect.
+- ON activates the effect.
+- One normal food pickup grants the equivalent of two normal food rewards.
+- Physical food pickup is not duplicated.
+- Reward processing is not duplicated.
+- Growth and score functionality work.
+- Normal-food threshold tracking is not incorrectly doubled.
+- Multiplayer restrictions are respected.
+
+## Ability Settings
+
+- Abilities section exists.
+- Unlocked abilities display.
+- Locked abilities are not toggleable.
+- Each ability has its own toggle.
+- Toggle state saves correctly.
+- Toggle state persists after restarting.
+- Ability functionality is independent of the equipped skin.
+- Settings navigation works.
+- Keyboard navigation works.
+
+## Background Music
+
+Test all 20 additional background music tracks.
+
+Ensure:
+
+- All 20 additional tracks are implemented.
+- Each track has actual playable music assets.
+- Each track plays correctly.
+- Each track has a genuinely distinct musical identity.
+- Track selection works.
+- Preview functionality works where supported.
+- Music switching works.
+- Music looping works.
+- Volume controls work.
+- Mute works.
+- Saved selection persists.
+- Music works in fullscreen.
+- Music works across supported game modes.
+- Music can be paused and resumed correctly.
+- Switching tracks does not cause abrupt audio cuts.
+- Smooth transitions work where implemented.
+- No duplicate simultaneous music playback occurs.
+- Music assets load correctly.
+- Music does not cause noticeable performance problems.
+- Existing music remains available.
+- Existing audio functionality remains intact.
+
+## Final testing
+
+Ensure all changes work with the existing game.
+
+Fix bugs introduced by the implementation.
+
+Do not leave new skins, purchases, abilities or music as static UI mockups or placeholder entries.
+
+Implement actual functionality.
+
+---
+
+# FINAL OBJECTIVE
+
+Upgrade my existing Snake Game Cosmetic Shop to match the EXACT UI and snake preview design of my existing Customization screen.
+
+Add 30 additional regular snake skins.
+
+Add 20 Premium snake skins priced from 500 to 5,000 coins using the exact pricing distribution specified above.
+
+Among the 20 Premium skins, include three special ability-bearing skins that unlock:
+
+- Infinite Magnet — automatically attracts normal food within 5 grid blocks.
+- Eternal Shield — provides ongoing collision protection access with a cooldown between protection activations.
+- Double Bites — one normal food pickup provides the equivalent of two normal food rewards.
+
+Add a new Abilities section in Settings where players can manually turn their unlocked abilities ON or OFF.
+
+Abilities must be permanently unlocked through their associated purchases, independently controlled through Settings, and independent of the currently equipped snake skin.
+
+Add 20 genuinely different additional background music tracks to the existing music system.
+
+Each track must have its own emotion, tempo, rhythm, atmosphere and sound identity, with actual playable music assets, smooth switching, looping, previewing where supported, persistence, volume and mute support.
+
+Preserve all existing music, audio functionality, game architecture, game modes, gameplay, currency, player progress, shop, skins, power-ups, settings, sound effects and persistence.
+
+This is an update to my existing game, NOT a complete rebuild.
+
+Inspect the existing implementation first, reuse the existing systems wherever possible, implement the actual functionality and test all changes before finishing.
+
+Do not simply generate a plan or static UI.
+
+Implement the actual changes in my existing project.
+
+
+
+
+
+
+---------------------------------------------------
+
+
+
+
+
+
+# LEVEL MODE — DYNAMIC COIN REWARDS BASED ON BOTS AND BOT SPEED
+
+Upgrade the existing Level Mode reward system in my Snake Game.
+
+Before making changes, inspect the existing Level Mode, bot selection system, bot speed settings, level completion logic, coin rewards, and saved player progression.
+
+This is an addition to the existing Level Mode, NOT a rebuild.
+
+## Dynamic reward system
+
+The coin reward for completing a level must increase depending on the difficulty selected before starting the level.
+
+The reward must be calculated using:
+
+- Number of bots selected.
+- Bot speed selected (Slow, Medium or Fast).
+- Successful level completion.
+
+### Reward calculation
+
+Use the following reward structure:
+
+| Selected bots | Slow | Medium | Fast |
+|---|---:|---:|---:|
+| 1 Bot | 10 coins | 15 coins | 20 coins |
+| 2 Bots | 15 coins | 20 coins | 25 coins |
+| 3 Bots | 20 coins | 25 coins | 30 coins |
+| 4 Bots | 25 coins | 30 coins | 35 coins |
+| 5 Bots | 30 coins | 35 coins | 40 coins |
+
+## Reward functionality
+
+- The reward must automatically adjust when the player changes bot count.
+- The reward must automatically adjust when the player changes bot speed.
+- Display the expected coin reward before starting the level.
+- Clearly show the reward in the existing Level Mode UI.
+- Use the existing coin icon.
+- Do not create a new currency system.
+- Award the selected reward only after successful level completion.
+- Do not award coins if the level is failed or abandoned.
+- Prevent duplicate reward claims for the same level completion.
+- Use the existing wallet and coin-saving system.
+- Preserve existing level progression and unlocking.
+- Do not reset existing player coins or progress.
+
+## UI integration
+
+- Integrate this into the existing Level Mode interface.
+- Do not create a separate screen.
+- Keep the reward display compact and clear.
+- Ensure the reward updates instantly when changing bot count or speed.
+- Ensure fullscreen and responsive layouts work correctly.
+
+## Testing
+
+Test different bot counts and speeds to ensure the correct reward is displayed and awarded.
+
+Ensure existing Level Mode, bot selection, gameplay, level progression, currency and saved data remain intact.
+
+This is an update to the existing game, NOT a rebuild. Implement the actual functionality.
+
+
+
+
+
+
+
+------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,5575 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  GameOverlays,
+  type AbilityHudInfo,
+  type BotHudScore,
+  type LevelObjectiveHudInfo,
+  type PowerUpHudFlags,
+} from './components/GameOverlays';
+import {
+  MAIN_MENU_OPTIONS,
+  MenuScreens,
+  MULTIPLAYER_OPTIONS,
+  type MenuOption,
+  type MultiplayerOption,
+  type RoomActionHandle,
+} from './components/MenuScreens';
+import { NamePromptModal } from './components/PlayerProfileScreen';
+import type { RewardsSubView } from './components/RewardsHubScreen';
+import {
+  SHOP_SKIN_CATEGORIES,
+  type ShopFeedbackMessage,
+} from './components/ShopScreen';
+import { soundManager } from './game/audio';
+import { BACKGROUND_THEMES } from './game/backgrounds';
+import {
+  createBackgroundSnakes,
+  stepBackgroundSnakes,
+} from './game/backgroundSnakes';
+import {
+  advanceBotMatch,
+  createInitialBotMatch,
+  enqueuePlayerBotMatchDirection,
+  getBotTickIntervalMs,
+} from './game/botEngine';
+import {
+  adjustClampedPercent01,
+  CUSTOMIZATION_HUB_ITEMS,
+  EFFECTS_BACK_ROW,
+  EFFECTS_LIBRARY_START_ROW,
+  getDefaultColForRow,
+  SFX_ORDER,
+  stepHubIndex,
+  stepLivePeekFocus,
+  stepSubpageCol,
+  stepSubpageRow,
+  VFX_ORDER,
+  type CustomizationScreenMode,
+} from './game/customizationNav';
+import {
+  ACHIEVEMENTS_CATALOG,
+  applyLiveMatchProgress,
+  claimAchievementReward,
+  claimDailyReward,
+  equipOwnedCosmetic,
+  loadSaveData,
+  openMysteryBox,
+  performSpinWheelReward,
+  persistSaveData,
+  purchaseShopItem,
+  recordMatchOutcome,
+  updateLevelConfiguration,
+  type LiveMatchStats,
+  type MysteryBoxOpenResult,
+  type SpinWheelAwardResult,
+} from './game/economy';
+import {
+  createInitialSnakeState,
+  computeGridDimensions,
+  enqueueDirection,
+  fitGridToViewport,
+  getTickIntervalMs,
+  stepSinglePlayerEffects,
+  stepSnakeWithEvents,
+  type ActivePlayerAbilities,
+} from './game/engine';
+import {
+  evaluateLevelObjectiveProgress,
+  getLevelObjective,
+  levelSpeedToPresets,
+  randomizeLevelConfig,
+  stepHorizontalCampaignIndex,
+  TOTAL_LEVELS,
+} from './game/levels';
+import { MUSIC_TRACKS } from './game/musicTracks';
+import {
+  clearParticlePool,
+  createParticlePool,
+  spawnEatBurst,
+  spawnTripleFruitBurst,
+  stepParticlePool,
+  type ParticlePool,
+} from './game/particles';
+import {
+  getEffectiveIntervalMs,
+  getPowerUpHudRatios,
+  isEternalShieldReady,
+  NATURAL_FOOD_COLOR,
+  NATURAL_FOOD_HIGHLIGHT,
+  type SnakeEffectTimers,
+} from './game/powerups';
+import {
+  drawBackgroundSnakes,
+  drawBackgroundTheme,
+  drawBotMatch,
+  drawPlayableGame,
+} from './game/renderer';
+import {
+  getExclusiveLegendaryAbility,
+  getSettingsRowLayout,
+  getShopSkinsByCategory,
+  getSkinCategory,
+  getSkinsByCategory,
+  resolveEquippedSnakeAbilities,
+  type ShopCatalogItem,
+  type ShopCategory,
+  type SkinCategoryId,
+} from './game/shopCatalog';
+import { getSkinById } from './game/skins';
+import { SOUND_EFFECTS } from './game/soundEffects';
+import type {
+  AchievementId,
+  BackgroundSnake,
+  BackgroundThemeId,
+  BotDifficulty,
+  BotMatchCount,
+  BotMatchState,
+  BotSpeed,
+  CustomizationCategory,
+  Direction,
+  GameMode,
+  GameSettings,
+  GameState,
+  GridDimensions,
+  LevelConfig,
+  LevelGameSpeed,
+  MusicTrackId,
+  PlayableSnakeState,
+  PlayerSaveDataV2,
+  RunSummary,
+  SfxToggles,
+  SoundEffectId,
+  SoundPackId,
+  SpeedPreset,
+} from './game/types';
+import {
+  cycleParticleStyleSetting,
+  getWalletBackgroundsCatalog,
+  getWalletEffectsRowDescriptor,
+  getWalletMusicCatalog,
+  getWalletSkinsCatalog,
+  stepWalletGridPosition,
+  stepWalletTab,
+  stepWalletVerticalList,
+  WALLET_EFFECTS_TOTAL_ROWS,
+  WALLET_MONEY_SECTION_COUNT,
+  WALLET_MUSIC_MASTER_ROW,
+  WALLET_MUSIC_TOTAL_ROWS,
+  WALLET_MUSIC_TRACKS_START_ROW,
+  WALLET_MUSIC_VOLUME_ROW,
+  type WalletFocusZone,
+  type WalletSectionId,
+} from './game/walletNav';
+
+const DEATH_ANIMATION_DURATION_SEC = 0.62;
+
+type PendingLaunchAction =
+  | { type: 'single' }
+  | { type: 'bots' }
+  | { type: 'level'; levelNumber: number };
+
+function toBotHudScores(match: BotMatchState): BotHudScore[] {
+  return match.snakes.map((s) => ({
+    id: s.id,
+    name: s.name,
+    color: s.color,
+    score: s.score,
+    alive: s.alive,
+  }));
+}
+
+export default function App() {
+  const [saveData, setSaveData] = useState<PlayerSaveDataV2>(() =>
+    loadSaveData(),
+  );
+
+  const [gameState, setGameState] = useState<GameState>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') {
+        return 'playing';
+      }
+    }
+    return 'title';
+  });
+
+  const [gameMode, setGameMode] = useState<GameMode>('single');
+  const [activeLevelNumber, setActiveLevelNumber] = useState<number | null>(
+    null,
+  );
+  const [botCount, setBotCount] = useState<BotMatchCount>(2);
+  const [botSpeed, setBotSpeed] = useState<BotSpeed>('medium');
+  const [botSetupFocusRow, setBotSetupFocusRow] = useState<number>(1);
+  const [score, setScore] = useState(0);
+  const [botScores, setBotScores] = useState<BotHudScore[]>([]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const [menuSelectedIndex, setMenuSelectedIndex] = useState(0);
+  const [multiplayerSelectedIndex, setMultiplayerSelectedIndex] = useState(0);
+  const [customizationScreenMode, setCustomizationScreenMode] =
+    useState<CustomizationScreenMode>('hub');
+  const [customizationHubIndex, setCustomizationHubIndex] = useState<number>(0);
+  const [customizationCategory, setCustomizationCategory] =
+    useState<CustomizationCategory>('skins');
+  const [customSubFocusRow, setCustomSubFocusRow] = useState<number>(0);
+  const [customSubFocusCol, setCustomSubFocusCol] = useState<0 | 1>(0);
+  const [livePeekFocusIndex, setLivePeekFocusIndex] = useState<number>(2);
+  const [skinCategory, setSkinCategory] = useState<SkinCategoryId>(() =>
+    getSkinCategory(saveData.settings.selectedSkinId),
+  );
+  const [skinCarouselIndex, setSkinCarouselIndex] = useState<number>(() => {
+    const cat = getSkinCategory(saveData.settings.selectedSkinId);
+    const catSkins = getSkinsByCategory(cat);
+    const idx = catSkins.findIndex(
+      (s) => s.id === saveData.settings.selectedSkinId,
+    );
+    return idx >= 0 ? idx : 0;
+  });
+  const [bgCarouselIndex, setBgCarouselIndex] = useState<number>(() => {
+    const idx = BACKGROUND_THEMES.findIndex(
+      (b) => b.id === saveData.settings.selectedBackgroundId,
+    );
+    return idx >= 0 ? idx : 0;
+  });
+  const [liveBgPeek, setLiveBgPeek] = useState(false);
+  const [previewingTrackId, setPreviewingTrackId] =
+    useState<MusicTrackId | null>(null);
+  const [customNoticeMessage, setCustomNoticeMessage] = useState<string | null>(
+    null,
+  );
+
+  // New Screen States
+  const [rewardsSubView, setRewardsSubView] = useState<RewardsSubView>('hub');
+  const [rewardsFocusRow, setRewardsFocusRow] = useState<number>(0);
+  const [rewardsClaimToast, setRewardsClaimToast] = useState<string | null>(
+    null,
+  );
+  const [spinWheelResult, setSpinWheelResult] =
+    useState<SpinWheelAwardResult | null>(null);
+  const [achievementToast, setAchievementToast] = useState<{
+    id: AchievementId;
+    name: string;
+    rewardCoins: number;
+  } | null>(null);
+  const [shopCategory, setShopCategory] = useState<SkinCategoryId>('normal');
+  const [shopFocusRow, setShopFocusRow] = useState<number>(1);
+  const [shopFocusCol, setShopFocusCol] = useState<0 | 1>(1);
+  const [shopPreviewSkinId, setShopPreviewSkinId] = useState<string | null>(
+    null,
+  );
+  const [shopFeedback, setShopFeedback] =
+    useState<ShopFeedbackMessage | null>(null);
+  const [profileFocusRow, setProfileFocusRow] = useState<number>(0);
+  const [levelSelectFocusIndex, setLevelSelectFocusIndex] = useState<number>(0);
+  const [lockedLevelMessage, setLockedLevelMessage] = useState<string | null>(
+    null,
+  );
+  const [activeConfigLevelNumber, setActiveConfigLevelNumber] =
+    useState<number>(1);
+  const [levelConfigFocusRow, setLevelConfigFocusRow] = useState<number>(0);
+  const [levelConfigFocusCol, setLevelConfigFocusCol] = useState<0 | 1>(0);
+  const [levelVictoryFocusIndex, setLevelVictoryFocusIndex] =
+    useState<number>(0);
+  const [pendingLaunch, setPendingLaunch] =
+    useState<PendingLaunchAction | null>(null);
+
+  const [roomFocusIndex, setRoomFocusIndex] = useState<number>(0);
+  const [settingsFocusRow, setSettingsFocusRow] = useState<number>(0);
+  const [pauseSelectedIndex, setPauseSelectedIndex] = useState(0);
+  const [gameOverSelectedIndex, setGameOverSelectedIndex] = useState(0);
+  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
+  const [walletSection, setWalletSection] = useState<WalletSectionId>('skins');
+  const [walletFocusZone, setWalletFocusZone] =
+    useState<WalletFocusZone>('content');
+  const [walletSkinIndex, setWalletSkinIndex] = useState<number>(0);
+  const [walletBgIndex, setWalletBgIndex] = useState<number>(0);
+  const [walletEffectRow, setWalletEffectRow] = useState<number>(0);
+  const [walletEffectCol, setWalletEffectCol] = useState<0 | 1>(0);
+  const [walletMusicRow, setWalletMusicRow] = useState<number>(
+    WALLET_MUSIC_TRACKS_START_ROW,
+  );
+  const [walletMusicCol, setWalletMusicCol] = useState<0 | 1>(1);
+  const [walletMoneySection, setWalletMoneySection] = useState<number>(0);
+  const [walletFooterCol, setWalletFooterCol] = useState<0 | 1>(0);
+  const [walletPreviewPulseKey, setWalletPreviewPulseKey] = useState<number>(0);
+  const [walletToast, setWalletToast] = useState<string | null>(null);
+  const [powerUpHud, setPowerUpHud] = useState<PowerUpHudFlags>({
+    magnet: false,
+    shield: false,
+    speed: false,
+    rat: false,
+  });
+  const [levelObjectiveHud, setLevelObjectiveHud] =
+    useState<LevelObjectiveHudInfo | null>(null);
+  const [abilityHud, setAbilityHud] = useState<AbilityHudInfo>({
+    infiniteMagnetActive: false,
+    doubleBitesActive: false,
+    tripleFruitActive: false,
+    infiniteShieldActive: false,
+    eternalShieldEnabled: false,
+    eternalShieldReady: false,
+    eternalShieldCooldownMs: 0,
+  });
+
+  const [displayHighScore, setDisplayHighScore] = useState<number>(
+    () => saveData.highScore,
+  );
+  const settings = saveData.settings;
+  const highScore = Math.max(saveData.highScore, displayHighScore);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const roomActionsRef = useRef<RoomActionHandle | null>(null);
+
+  // Mutable refs for 60 FPS loop decoupled from React re-renders
+  const saveDataRef = useRef<PlayerSaveDataV2>(saveData);
+  const gameStateRef = useRef<GameState>(gameState);
+  const gameModeRef = useRef<GameMode>(gameMode);
+  const activeLevelNumberRef = useRef<number | null>(activeLevelNumber);
+  const activeLevelConfigRef = useRef<LevelConfig | null>(null);
+  const botCountRef = useRef<BotMatchCount>(botCount);
+  const botSpeedRef = useRef<BotSpeed>(botSpeed);
+  const botSetupFocusRowRef = useRef<number>(botSetupFocusRow);
+  const settingsRef = useRef<GameSettings>(settings);
+  const highScoreRef = useRef<number>(highScore);
+  const runStartHighScoreRef = useRef<number>(highScore);
+  const menuSelectedRef = useRef<number>(menuSelectedIndex);
+  const multiplayerSelectedRef = useRef<number>(multiplayerSelectedIndex);
+  const customizationScreenModeRef = useRef<CustomizationScreenMode>(
+    customizationScreenMode,
+  );
+  const customizationHubIndexRef = useRef<number>(customizationHubIndex);
+  const customizationCategoryRef =
+    useRef<CustomizationCategory>(customizationCategory);
+  const customSubFocusRowRef = useRef<number>(customSubFocusRow);
+  const customSubFocusColRef = useRef<0 | 1>(customSubFocusCol);
+  const livePeekFocusIndexRef = useRef<number>(livePeekFocusIndex);
+  const skinCategoryRef = useRef<SkinCategoryId>(skinCategory);
+  const skinCarouselIndexRef = useRef<number>(skinCarouselIndex);
+  const lockedLevelTimerRef = useRef<number | null>(null);
+  const bgCarouselIndexRef = useRef<number>(bgCarouselIndex);
+  const liveBgPeekRef = useRef<boolean>(liveBgPeek);
+  const customizationReturnStateRef = useRef<'title' | 'settings'>('title');
+  const rewardsSubViewRef = useRef<RewardsSubView>(rewardsSubView);
+  const rewardsFocusRowRef = useRef<number>(rewardsFocusRow);
+  const shopCategoryRef = useRef<SkinCategoryId>(shopCategory);
+  const shopFocusRowRef = useRef<number>(shopFocusRow);
+  const shopFocusColRef = useRef<0 | 1>(shopFocusCol);
+  const shopPreviewSkinIdRef = useRef<string | null>(shopPreviewSkinId);
+  const profileFocusRowRef = useRef<number>(profileFocusRow);
+  const levelSelectFocusIndexRef = useRef<number>(levelSelectFocusIndex);
+  const activeConfigLevelNumberRef = useRef<number>(activeConfigLevelNumber);
+  const levelConfigFocusRowRef = useRef<number>(levelConfigFocusRow);
+  const levelConfigFocusColRef = useRef<0 | 1>(levelConfigFocusCol);
+  const levelVictoryFocusIndexRef = useRef<number>(levelVictoryFocusIndex);
+  const pendingLaunchRef = useRef<PendingLaunchAction | null>(pendingLaunch);
+
+  const roomFocusIndexRef = useRef<number>(roomFocusIndex);
+  const settingsFocusRowRef = useRef<number>(settingsFocusRow);
+  const pauseSelectedRef = useRef<number>(pauseSelectedIndex);
+  const gameOverSelectedRef = useRef<number>(gameOverSelectedIndex);
+  const pendingOutcomeRef = useRef<'won' | 'lost'>('lost');
+  const pendingNextStateRef = useRef<'gameover' | 'levelvictory'>('gameover');
+  const isFullscreenRef = useRef<boolean>(false);
+  const wasFullscreenRef = useRef<boolean>(false);
+  const walletSectionRef = useRef<WalletSectionId>(walletSection);
+  const walletFocusZoneRef = useRef<WalletFocusZone>(walletFocusZone);
+  const walletGridColsRef = useRef<number>(3);
+  const walletSkinIndexRef = useRef<number>(walletSkinIndex);
+  const walletBgIndexRef = useRef<number>(walletBgIndex);
+  const walletEffectRowRef = useRef<number>(walletEffectRow);
+  const walletEffectColRef = useRef<0 | 1>(walletEffectCol);
+  const walletMusicRowRef = useRef<number>(walletMusicRow);
+  const walletMusicColRef = useRef<0 | 1>(walletMusicCol);
+  const walletMoneySectionRef = useRef<number>(walletMoneySection);
+  const walletFooterColRef = useRef<0 | 1>(walletFooterCol);
+  const walletToastTimerRef = useRef<number | null>(null);
+
+  const viewportRef = useRef<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    height: typeof window !== 'undefined' ? window.innerHeight : 900,
+  });
+
+  const gridRef = useRef<GridDimensions>(
+    computeGridDimensions(
+      viewportRef.current.width,
+      viewportRef.current.height,
+    ),
+  );
+
+  const snakeStateRef = useRef<PlayableSnakeState | null>(null);
+  const botMatchRef = useRef<BotMatchState | null>(null);
+  const bgSnakesRef = useRef<BackgroundSnake[]>(
+    createBackgroundSnakes(
+      viewportRef.current.width,
+      viewportRef.current.height,
+    ),
+  );
+  const bgOpacityRef = useRef<number>(gameState === 'playing' ? 0 : 1);
+  const tickAccumulatorRef = useRef<number>(0);
+  const eatEffectAgeRef = useRef<number | null>(null);
+  const deathAgeRef = useRef<number | null>(null);
+  const deadBotFadeRef = useRef<Map<string, number>>(new Map());
+  const particlePoolRef = useRef<ParticlePool>(createParticlePool(96));
+  const lastFrozenDrawKeyRef = useRef<string>('');
+  const ensureRafRef = useRef<() => void>(() => {});
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const achievementToastTimerRef = useRef<number | null>(null);
+  const powerUpHudRef = useRef<PowerUpHudFlags>({
+    magnet: false,
+    shield: false,
+    speed: false,
+    rat: false,
+  });
+  const magnetBarRef = useRef<HTMLDivElement | null>(null);
+  const shieldBarRef = useRef<HTMLDivElement | null>(null);
+  const speedBarRef = useRef<HTMLDivElement | null>(null);
+  const ratBarRef = useRef<HTMLDivElement | null>(null);
+  const matchLiveStatsRef = useRef<LiveMatchStats>({
+    eliminations: 0,
+    foodsEaten: 0,
+    maxSegments: 0,
+    survivalMs: 0,
+    score: 0,
+  });
+  const matchRatsCaughtRef = useRef<number>(0);
+  const matchBotsEliminatedRef = useRef<number>(0);
+  const matchLastLiveCheckSecRef = useRef<number>(0);
+  const levelObjectiveHudKeyRef = useRef<string>('');
+  const abilityHudKeyRef = useRef<string>('');
+  const lastLiveFlushMsRef = useRef<number>(0);
+  const lastFastTurnAtRef = useRef<number>(0);
+  const pendingMatchProgressRef = useRef<{
+    foodsDelta: number;
+    ratsCaughtDelta: number;
+    killVictimIds: string[];
+  }>({
+    foodsDelta: 0,
+    ratsCaughtDelta: 0,
+    killVictimIds: [],
+  });
+
+  const syncPowerUpHud = useCallback((timers?: SnakeEffectTimers | null) => {
+    const ratios = getPowerUpHudRatios(timers);
+    const nextFlags: PowerUpHudFlags = {
+      magnet: ratios.magnet > 0,
+      shield: ratios.shield > 0,
+      speed: ratios.speed > 0,
+      rat: ratios.rat > 0,
+    };
+    if (
+      nextFlags.magnet !== powerUpHudRef.current.magnet ||
+      nextFlags.shield !== powerUpHudRef.current.shield ||
+      nextFlags.speed !== powerUpHudRef.current.speed ||
+      nextFlags.rat !== powerUpHudRef.current.rat
+    ) {
+      powerUpHudRef.current = nextFlags;
+      setPowerUpHud(nextFlags);
+    }
+    if (magnetBarRef.current) {
+      magnetBarRef.current.style.transform = `scaleX(${ratios.magnet.toFixed(4)})`;
+    }
+    if (shieldBarRef.current) {
+      shieldBarRef.current.style.transform = `scaleX(${ratios.shield.toFixed(4)})`;
+    }
+    if (speedBarRef.current) {
+      speedBarRef.current.style.transform = `scaleX(${ratios.speed.toFixed(4)})`;
+    }
+    if (ratBarRef.current) {
+      ratBarRef.current.style.transform = `scaleX(${ratios.rat.toFixed(4)})`;
+    }
+  }, []);
+
+  const syncAbilityHud = useCallback(
+    (abilities?: ActivePlayerAbilities | null, timers?: SnakeEffectTimers | null) => {
+      const inf = Boolean(abilities?.infiniteMagnet);
+      const tri = Boolean(abilities?.tripleFruit);
+      const dbl = !tri && Boolean(abilities?.doubleBites);
+      const infShield = Boolean(abilities?.infiniteShield);
+      const shEnabled = !infShield && Boolean(abilities?.eternalShield);
+      const cooldownMs = Math.max(0, timers?.eternalShieldCooldownMs ?? 0);
+      const ready = shEnabled && isEternalShieldReady(timers ?? {});
+      const cooldownCeilSec = shEnabled && !ready ? Math.max(1, Math.ceil(cooldownMs / 1000)) : 0;
+      const key = `${inf ? 1 : 0}:${tri ? 1 : 0}:${dbl ? 1 : 0}:${infShield ? 1 : 0}:${shEnabled ? 1 : 0}:${ready ? 1 : 0}:${cooldownCeilSec}`;
+      if (key !== abilityHudKeyRef.current) {
+        abilityHudKeyRef.current = key;
+        setAbilityHud({
+          infiniteMagnetActive: inf,
+          doubleBitesActive: dbl,
+          tripleFruitActive: tri,
+          infiniteShieldActive: infShield,
+          eternalShieldEnabled: shEnabled,
+          eternalShieldReady: ready,
+          eternalShieldCooldownMs: cooldownMs,
+        });
+      }
+    },
+    [],
+  );
+
+  const syncLevelObjectiveHud = useCallback(
+    (next: LevelObjectiveHudInfo | null) => {
+      const key = next
+        ? `${next.title}|${next.progressLabel}|${next.completed ? 1 : 0}`
+        : 'none';
+      if (key !== levelObjectiveHudKeyRef.current) {
+        levelObjectiveHudKeyRef.current = key;
+        setLevelObjectiveHud(next);
+      }
+    },
+    [],
+  );
+
+  const resetMatchLiveStats = useCallback((initialSegments = 0) => {
+    matchLiveStatsRef.current = {
+      eliminations: 0,
+      foodsEaten: 0,
+      maxSegments: initialSegments,
+      survivalMs: 0,
+      score: 0,
+    };
+    matchRatsCaughtRef.current = 0;
+    matchBotsEliminatedRef.current = 0;
+    matchLastLiveCheckSecRef.current = 0;
+    lastLiveFlushMsRef.current = performance.now();
+    lastFastTurnAtRef.current = 0;
+    pendingMatchProgressRef.current = {
+      foodsDelta: 0,
+      ratsCaughtDelta: 0,
+      killVictimIds: [],
+    };
+  }, []);
+
+  const showUnlockedAchievementToasts = useCallback(
+    (unlockedIds: AchievementId[]) => {
+      if (unlockedIds.length === 0) return;
+      const firstDef = ACHIEVEMENTS_CATALOG.find((a) => a.id === unlockedIds[0]);
+      if (!firstDef) return;
+      soundManager.playAchievement();
+      if (achievementToastTimerRef.current !== null) {
+        window.clearTimeout(achievementToastTimerRef.current);
+      }
+      setAchievementToast({
+        id: firstDef.id,
+        name:
+          unlockedIds.length > 1
+            ? `${firstDef.name} (+${unlockedIds.length - 1} more)`
+            : firstDef.name,
+        rewardCoins: firstDef.rewardCoins,
+      });
+      achievementToastTimerRef.current = window.setTimeout(() => {
+        setAchievementToast(null);
+        achievementToastTimerRef.current = null;
+      }, 3200);
+    },
+    [],
+  );
+
+  // Unified save mutator helper keeping ref, React state, and LocalStorage synchronized
+  const commitSaveData = useCallback(
+    (updater: (prev: PlayerSaveDataV2) => PlayerSaveDataV2) => {
+      const next = updater(saveDataRef.current);
+      saveDataRef.current = next;
+      settingsRef.current = next.settings;
+      highScoreRef.current = Math.max(highScoreRef.current, next.highScore);
+      setDisplayHighScore(next.highScore);
+      persistSaveData(next);
+      lastFrozenDrawKeyRef.current = '';
+      ensureRafRef.current();
+      setSaveData(next);
+      return next;
+    },
+    [],
+  );
+
+  const flushBufferedProgress = useCallback(
+    (persistNow: boolean) => {
+      if (gameModeRef.current === 'single') {
+        if (highScoreRef.current > saveDataRef.current.highScore) {
+          if (persistNow) {
+            commitSaveData((prev) => ({
+              ...prev,
+              highScore: Math.max(prev.highScore, highScoreRef.current),
+            }));
+            lastLiveFlushMsRef.current = performance.now();
+          }
+        }
+        return;
+      }
+
+      const pending = pendingMatchProgressRef.current;
+      const hasPending =
+        pending.foodsDelta > 0 ||
+        pending.ratsCaughtDelta > 0 ||
+        pending.killVictimIds.length > 0;
+      if (hasPending) {
+        const liveRes = applyLiveMatchProgress(saveDataRef.current, {
+          foodsDelta: pending.foodsDelta,
+          ratsCaughtDelta: pending.ratsCaughtDelta,
+          playerEliminatedVictimIds: pending.killVictimIds,
+          eliminatedPlayerByOpponentId: null,
+          liveMatch: matchLiveStatsRef.current,
+        });
+        pendingMatchProgressRef.current = {
+          foodsDelta: 0,
+          ratsCaughtDelta: 0,
+          killVictimIds: [],
+        };
+        saveDataRef.current = liveRes.save;
+        if (liveRes.newlyUnlockedAchievements.length > 0) {
+          showUnlockedAchievementToasts(liveRes.newlyUnlockedAchievements);
+        }
+        if (persistNow) {
+          commitSaveData(() => liveRes.save);
+          lastLiveFlushMsRef.current = performance.now();
+        }
+      } else if (persistNow) {
+        commitSaveData((prev) => prev);
+        lastLiveFlushMsRef.current = performance.now();
+      }
+    },
+    [commitSaveData, showUnlockedAchievementToasts],
+  );
+
+  // Smoothly scroll & clamp Settings & Bot Setup dialogs when navigating via Up/Down/W/S
+  useEffect(() => {
+    if (gameState !== 'settings') return;
+    const layout = getSettingsRowLayout(
+      saveData.settings.selectedSkinId,
+      saveData.ownedSkins,
+    );
+    if (settingsFocusRow >= layout.totalRows) {
+      settingsFocusRowRef.current = layout.backRow;
+      setSettingsFocusRow(layout.backRow);
+      return;
+    }
+    if (settingsFocusRow === 0) {
+      const dialog = document.querySelector('[aria-labelledby="settings-heading"]');
+      if (dialog instanceof HTMLElement) {
+        dialog.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+    const rowEl = document.querySelector(`[data-settings-row="${settingsFocusRow}"]`);
+    if (rowEl instanceof HTMLElement) {
+      rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [gameState, saveData.ownedSkins, saveData.settings.selectedSkinId, settingsFocusRow]);
+
+  useEffect(() => {
+    if (gameState !== 'botsetup') return;
+    if (botSetupFocusRow === 0) {
+      const dialog = document.querySelector('[aria-labelledby="botsetup-heading"]');
+      if (dialog instanceof HTMLElement) {
+        dialog.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+    const rowEl = document.querySelector(`[data-botsetup-row="${botSetupFocusRow}"]`);
+    if (rowEl instanceof HTMLElement) {
+      rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [gameState, botSetupFocusRow]);
+
+  // Unlock Web Audio safely on first user gesture (no autoplay violations)
+  useEffect(() => {
+    const handleUnlock = () => {
+      soundManager.unlock();
+    };
+    window.addEventListener('pointerdown', handleUnlock, {
+      passive: true,
+      once: true,
+    });
+    window.addEventListener('keydown', handleUnlock, {
+      passive: true,
+      once: true,
+    });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
+
+  const shouldHideCursor = isFullscreen || gameState === 'playing';
+
+  const applyCursorVisibility = useCallback((hidden: boolean) => {
+    const root = document.documentElement;
+    const body = document.body;
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    const fsEl = document.fullscreenElement;
+
+    if (hidden) {
+      root.dataset.hideCursor = 'true';
+      root.style.setProperty('cursor', 'none', 'important');
+      body.dataset.cursorHidden = 'true';
+      body.style.setProperty('cursor', 'none', 'important');
+      if (container) {
+        container.dataset.hideCursor = 'true';
+        container.style.setProperty('cursor', 'none', 'important');
+      }
+      if (canvas) {
+        canvas.style.setProperty('cursor', 'none', 'important');
+      }
+      if (fsEl instanceof HTMLElement) {
+        fsEl.dataset.hideCursor = 'true';
+        fsEl.style.setProperty('cursor', 'none', 'important');
+      }
+    } else {
+      delete root.dataset.hideCursor;
+      root.style.removeProperty('cursor');
+      body.dataset.cursorHidden = 'false';
+      body.style.removeProperty('cursor');
+      if (container) {
+        delete container.dataset.hideCursor;
+        container.style.removeProperty('cursor');
+      }
+      if (canvas) {
+        canvas.style.removeProperty('cursor');
+      }
+      if (fsEl instanceof HTMLElement && fsEl !== root && fsEl !== container) {
+        delete fsEl.dataset.hideCursor;
+        fsEl.style.removeProperty('cursor');
+      }
+    }
+  }, []);
+
+  const syncCursorVisibility = useCallback(() => {
+    const activeFullscreen =
+      Boolean(document.fullscreenElement) || isFullscreenRef.current;
+    applyCursorVisibility(
+      activeFullscreen || gameStateRef.current === 'playing',
+    );
+  }, [applyCursorVisibility]);
+
+  // Sync refs & cursor visibility state with React state
+  useEffect(() => {
+    gameStateRef.current = gameState;
+    document.body.dataset.state = gameState;
+    if (document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur();
+    }
+    lastFrozenDrawKeyRef.current = '';
+    ensureRafRef.current();
+  }, [gameState]);
+
+  useEffect(() => {
+    isFullscreenRef.current = isFullscreen;
+    document.body.dataset.fullscreen = isFullscreen ? 'true' : 'false';
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    applyCursorVisibility(shouldHideCursor);
+
+    if (!shouldHideCursor) {
+      return () => {
+        syncCursorVisibility();
+      };
+    }
+
+    const keepHidden = () => {
+      if (
+        document.fullscreenElement ||
+        isFullscreenRef.current ||
+        gameStateRef.current === 'playing'
+      ) {
+        applyCursorVisibility(true);
+      }
+    };
+    window.addEventListener('mousemove', keepHidden, { passive: true });
+    window.addEventListener('pointermove', keepHidden, { passive: true });
+    window.addEventListener('mousedown', keepHidden, { passive: true });
+    window.addEventListener('pointerdown', keepHidden, { passive: true });
+    document.addEventListener('mousemove', keepHidden, { passive: true });
+    document.addEventListener('pointermove', keepHidden, { passive: true });
+
+    return () => {
+      window.removeEventListener('mousemove', keepHidden);
+      window.removeEventListener('pointermove', keepHidden);
+      window.removeEventListener('mousedown', keepHidden);
+      window.removeEventListener('pointerdown', keepHidden);
+      document.removeEventListener('mousemove', keepHidden);
+      document.removeEventListener('pointermove', keepHidden);
+      syncCursorVisibility();
+    };
+  }, [applyCursorVisibility, shouldHideCursor, syncCursorVisibility]);
+
+  useEffect(() => {
+    saveDataRef.current = saveData;
+    settingsRef.current = saveData.settings;
+    highScoreRef.current = Math.max(highScoreRef.current, saveData.highScore);
+    soundManager.applySettings({
+      soundEnabled: saveData.settings.soundEnabled,
+      sfxVolume: saveData.settings.sfxVolume,
+      musicEnabled: saveData.settings.musicEnabled,
+      musicVolume: saveData.settings.musicVolume,
+      muted: saveData.settings.muted,
+      selectedMusicTrackId:
+        gameModeRef.current === 'level' && activeLevelConfigRef.current
+          ? activeLevelConfigRef.current.musicTrackId
+          : saveData.settings.selectedMusicTrackId,
+      selectedSoundEffectId: saveData.settings.selectedSoundEffectId,
+      selectedSoundPackId: saveData.settings.selectedSoundPackId,
+      sfxToggles: saveData.settings.sfxToggles,
+    });
+  }, [saveData, gameMode, activeLevelNumber]);
+
+  // Sync dynamic background music track + pause + score intensity + clear previews when leaving music/effects/shop/wallet
+  useEffect(() => {
+    const inMusicPreviewableScreen =
+      (gameState === 'customizations' &&
+        customizationScreenMode === 'subpage' &&
+        customizationCategory === 'music') ||
+      (gameState === 'wallet' && walletSection === 'musics');
+
+    if (!inMusicPreviewableScreen && soundManager.getPreviewTrackId() !== null) {
+      soundManager.stopPreviewTrack();
+      setPreviewingTrackId(null);
+    }
+
+    const inSfxPreviewableScreen =
+      gameState === 'customizations' ||
+      gameState === 'shop' ||
+      (gameState === 'wallet' && walletSection === 'effects');
+
+    if (!inSfxPreviewableScreen) {
+      soundManager.stopSfxPreview();
+    }
+
+    const isMenu =
+      gameState === 'title' ||
+      gameState === 'multiplayer' ||
+      gameState === 'room' ||
+      gameState === 'botsetup' ||
+      gameState === 'levels' ||
+      gameState === 'levelconfig' ||
+      gameState === 'wallet' ||
+      gameState === 'rewards' ||
+      gameState === 'shop' ||
+      gameState === 'profile' ||
+      gameState === 'customizations' ||
+      gameState === 'skins' ||
+      gameState === 'settings';
+
+    const currentLiveScore =
+      snakeStateRef.current?.score ?? botMatchRef.current?.snakes[0]?.score ?? 0;
+
+    if (isMenu) {
+      soundManager.setMusicState('menu', false, 0);
+    } else if (gameState === 'playing') {
+      soundManager.setMusicState(
+        gameMode === 'bots' || gameMode === 'level' ? 'bots' : 'single',
+        false,
+        currentLiveScore,
+      );
+    } else if (gameState === 'paused') {
+      soundManager.setMusicState(
+        gameMode === 'bots' || gameMode === 'level' ? 'bots' : 'single',
+        true,
+        currentLiveScore,
+      );
+    } else {
+      soundManager.setMusicState('none', true, 0);
+    }
+  }, [
+    gameState,
+    gameMode,
+    customizationScreenMode,
+    customizationCategory,
+    shopCategory,
+    walletSection,
+  ]);
+
+  // Sync mutable state refs
+  useEffect(() => {
+    gameModeRef.current = gameMode;
+    lastFrozenDrawKeyRef.current = '';
+    ensureRafRef.current();
+  }, [gameMode]);
+
+  useEffect(() => {
+    activeLevelNumberRef.current = activeLevelNumber;
+  }, [activeLevelNumber]);
+
+  useEffect(() => {
+    botCountRef.current = botCount;
+  }, [botCount]);
+
+  useEffect(() => {
+    botSpeedRef.current = botSpeed;
+  }, [botSpeed]);
+
+  useEffect(() => {
+    botSetupFocusRowRef.current = botSetupFocusRow;
+  }, [botSetupFocusRow]);
+
+  useEffect(() => {
+    menuSelectedRef.current = menuSelectedIndex;
+  }, [menuSelectedIndex]);
+
+  useEffect(() => {
+    multiplayerSelectedRef.current = multiplayerSelectedIndex;
+  }, [multiplayerSelectedIndex]);
+
+  useEffect(() => {
+    customizationScreenModeRef.current = customizationScreenMode;
+  }, [customizationScreenMode]);
+
+  useEffect(() => {
+    customizationHubIndexRef.current = customizationHubIndex;
+  }, [customizationHubIndex]);
+
+  useEffect(() => {
+    customizationCategoryRef.current = customizationCategory;
+    if (customizationCategory !== 'backgrounds') {
+      setLiveBgPeek(false);
+    }
+  }, [customizationCategory]);
+
+  useEffect(() => {
+    customSubFocusRowRef.current = customSubFocusRow;
+  }, [customSubFocusRow]);
+
+  useEffect(() => {
+    customSubFocusColRef.current = customSubFocusCol;
+  }, [customSubFocusCol]);
+
+  useEffect(() => {
+    livePeekFocusIndexRef.current = livePeekFocusIndex;
+  }, [livePeekFocusIndex]);
+
+  useEffect(() => {
+    skinCategoryRef.current = skinCategory;
+  }, [skinCategory]);
+
+  useEffect(() => {
+    skinCarouselIndexRef.current = skinCarouselIndex;
+  }, [skinCarouselIndex]);
+
+  useEffect(() => {
+    bgCarouselIndexRef.current = bgCarouselIndex;
+  }, [bgCarouselIndex]);
+
+  useEffect(() => {
+    liveBgPeekRef.current = liveBgPeek;
+  }, [liveBgPeek]);
+
+  useEffect(() => {
+    rewardsSubViewRef.current = rewardsSubView;
+  }, [rewardsSubView]);
+
+  useEffect(() => {
+    rewardsFocusRowRef.current = rewardsFocusRow;
+  }, [rewardsFocusRow]);
+
+  useEffect(() => {
+    shopCategoryRef.current = shopCategory;
+  }, [shopCategory]);
+
+  useEffect(() => {
+    shopFocusRowRef.current = shopFocusRow;
+  }, [shopFocusRow]);
+
+  useEffect(() => {
+    shopFocusColRef.current = shopFocusCol;
+  }, [shopFocusCol]);
+
+  useEffect(() => {
+    profileFocusRowRef.current = profileFocusRow;
+  }, [profileFocusRow]);
+
+  useEffect(() => {
+    levelSelectFocusIndexRef.current = levelSelectFocusIndex;
+  }, [levelSelectFocusIndex]);
+
+  useEffect(() => {
+    activeConfigLevelNumberRef.current = activeConfigLevelNumber;
+  }, [activeConfigLevelNumber]);
+
+  useEffect(() => {
+    walletSectionRef.current = walletSection;
+  }, [walletSection]);
+
+  useEffect(() => {
+    walletFocusZoneRef.current = walletFocusZone;
+  }, [walletFocusZone]);
+
+  useEffect(() => {
+    walletSkinIndexRef.current = walletSkinIndex;
+  }, [walletSkinIndex]);
+
+  useEffect(() => {
+    walletBgIndexRef.current = walletBgIndex;
+  }, [walletBgIndex]);
+
+  useEffect(() => {
+    walletEffectRowRef.current = walletEffectRow;
+  }, [walletEffectRow]);
+
+  useEffect(() => {
+    walletEffectColRef.current = walletEffectCol;
+  }, [walletEffectCol]);
+
+  useEffect(() => {
+    walletMusicRowRef.current = walletMusicRow;
+  }, [walletMusicRow]);
+
+  useEffect(() => {
+    walletMusicColRef.current = walletMusicCol;
+  }, [walletMusicCol]);
+
+  useEffect(() => {
+    walletMoneySectionRef.current = walletMoneySection;
+  }, [walletMoneySection]);
+
+  useEffect(() => {
+    walletFooterColRef.current = walletFooterCol;
+  }, [walletFooterCol]);
+
+  useEffect(() => {
+    levelConfigFocusRowRef.current = levelConfigFocusRow;
+  }, [levelConfigFocusRow]);
+
+  useEffect(() => {
+    levelConfigFocusColRef.current = levelConfigFocusCol;
+  }, [levelConfigFocusCol]);
+
+  useEffect(() => {
+    levelVictoryFocusIndexRef.current = levelVictoryFocusIndex;
+  }, [levelVictoryFocusIndex]);
+
+  useEffect(() => {
+    pendingLaunchRef.current = pendingLaunch;
+  }, [pendingLaunch]);
+
+  useEffect(() => {
+    roomFocusIndexRef.current = roomFocusIndex;
+  }, [roomFocusIndex]);
+
+  useEffect(() => {
+    settingsFocusRowRef.current = settingsFocusRow;
+  }, [settingsFocusRow]);
+
+  useEffect(() => {
+    pauseSelectedRef.current = pauseSelectedIndex;
+  }, [pauseSelectedIndex]);
+
+  useEffect(() => {
+    gameOverSelectedRef.current = gameOverSelectedIndex;
+  }, [gameOverSelectedIndex]);
+
+  // Read-only state accessor for automated E2E steering tests
+  useEffect(() => {
+    const win = window as Window & {
+      __SNAKE_TEST_STATE__?: () => unknown;
+    };
+    win.__SNAKE_TEST_STATE__ = () => ({
+      gameState: gameStateRef.current,
+      gameMode: gameModeRef.current,
+      activeLevelNumber: activeLevelNumberRef.current,
+      playerName: saveDataRef.current.playerName,
+      walletBalance: saveDataRef.current.walletBalance,
+      totalCoinsEarned: saveDataRef.current.totalCoinsEarned,
+      achievements: saveDataRef.current.achievements,
+      liveMatchStats: matchLiveStatsRef.current,
+      levels: saveDataRef.current.levels,
+      isFullscreen: isFullscreenRef.current,
+      customizationScreenMode: customizationScreenModeRef.current,
+      customizationHubIndex: customizationHubIndexRef.current,
+      customizationCategory: customizationCategoryRef.current,
+      customSubFocusRow: customSubFocusRowRef.current,
+      customSubFocusCol: customSubFocusColRef.current,
+      skinCategory: skinCategoryRef.current,
+      skinCarouselIndex: skinCarouselIndexRef.current,
+      levelSelectFocusIndex: levelSelectFocusIndexRef.current,
+      liveBgPeek: liveBgPeekRef.current,
+      powerUpHud: powerUpHudRef.current,
+      settings: settingsRef.current,
+      ownedSkins: saveDataRef.current.ownedSkins,
+      highScore: highScoreRef.current,
+      snake: snakeStateRef.current,
+      botMatch: botMatchRef.current,
+    });
+    return () => {
+      delete win.__SNAKE_TEST_STATE__;
+    };
+  }, []);
+
+  // Initialize autostart game if ?autostart=1
+  useEffect(() => {
+    if (gameStateRef.current === 'playing' && !snakeStateRef.current) {
+      const dims = computeGridDimensions(
+        viewportRef.current.width,
+        viewportRef.current.height,
+      );
+      gridRef.current = dims;
+      snakeStateRef.current = createInitialSnakeState(dims.cols, dims.rows);
+      tickAccumulatorRef.current = 0;
+    }
+  }, []);
+
+  const launchSinglePlayerImmediate = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const { width, height } = viewportRef.current;
+    const dims = computeGridDimensions(width, height);
+    gridRef.current = dims;
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    botMatchRef.current = null;
+    snakeStateRef.current = createInitialSnakeState(dims.cols, dims.rows);
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    bgOpacityRef.current = 0;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    runStartHighScoreRef.current = highScoreRef.current;
+    gameModeRef.current = 'single';
+    setGameMode('single');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(0);
+    setPauseSelectedIndex(0);
+    setGameOverSelectedIndex(0);
+    gameStateRef.current = 'playing';
+    applyCursorVisibility(true);
+    setGameState('playing');
+    soundManager.playStart();
+  }, [applyCursorVisibility, resetMatchLiveStats, syncAbilityHud, syncLevelObjectiveHud, syncPowerUpHud]);
+
+  const launchBotMatchImmediate = useCallback(
+    (requestedBotCount?: BotMatchCount, requestedBotSpeed?: BotSpeed) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      const count = requestedBotCount ?? botCountRef.current;
+      const speed = requestedBotSpeed ?? botSpeedRef.current;
+      const { width, height } = viewportRef.current;
+      const dims = computeGridDimensions(width, height);
+      gridRef.current = dims;
+      activeLevelConfigRef.current = null;
+      activeLevelNumberRef.current = null;
+      setActiveLevelNumber(null);
+      snakeStateRef.current = null;
+      const match = createInitialBotMatch(
+        dims.cols,
+        dims.rows,
+        count,
+        Math.random,
+        speed,
+        settingsRef.current.selectedSkinId,
+        'easy',
+        saveDataRef.current.playerName || 'You',
+      );
+      botMatchRef.current = match;
+      resetMatchLiveStats(match.snakes[0]?.segments.length ?? 4);
+      tickAccumulatorRef.current = 0;
+      eatEffectAgeRef.current = null;
+      deathAgeRef.current = null;
+      bgOpacityRef.current = 0;
+      deadBotFadeRef.current.clear();
+      clearParticlePool(particlePoolRef.current);
+      gameModeRef.current = 'bots';
+      setGameMode('bots');
+      setScore(0);
+      setBotScores(toBotHudScores(match));
+      setRunSummary(null);
+      syncPowerUpHud(null);
+      syncAbilityHud(null, null);
+      syncLevelObjectiveHud(null);
+      setPauseSelectedIndex(0);
+      setGameOverSelectedIndex(0);
+      gameStateRef.current = 'playing';
+      applyCursorVisibility(true);
+      setGameState('playing');
+      soundManager.playStart();
+    },
+    [applyCursorVisibility, resetMatchLiveStats, syncAbilityHud, syncLevelObjectiveHud, syncPowerUpHud],
+  );
+
+  const launchLevelImmediate = useCallback(
+    (levelNumber: number) => {
+      const levelEntry = saveDataRef.current.levels[levelNumber];
+      if (!levelEntry || !levelEntry.unlocked) return;
+      const cfg = levelEntry.config;
+      const { botSpeed: resolvedBotSpeed } = levelSpeedToPresets(cfg.gameSpeed);
+
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      const { width, height } = viewportRef.current;
+      const dims = computeGridDimensions(width, height);
+      gridRef.current = dims;
+      snakeStateRef.current = null;
+
+      activeLevelConfigRef.current = cfg;
+      activeLevelNumberRef.current = levelNumber;
+      setActiveLevelNumber(levelNumber);
+
+      const match = createInitialBotMatch(
+        dims.cols,
+        dims.rows,
+        cfg.botCount,
+        Math.random,
+        resolvedBotSpeed,
+        cfg.playerSkinId,
+        cfg.botDifficulty,
+        saveDataRef.current.playerName || 'You',
+        cfg.botSkinMode === 'custom' ? cfg.botSkinIds : undefined,
+      );
+      botMatchRef.current = match;
+      resetMatchLiveStats(match.snakes[0]?.segments.length ?? 4);
+      tickAccumulatorRef.current = 0;
+      eatEffectAgeRef.current = null;
+      deathAgeRef.current = null;
+      bgOpacityRef.current = 0;
+      deadBotFadeRef.current.clear();
+      clearParticlePool(particlePoolRef.current);
+
+      soundManager.applySettings({
+        selectedMusicTrackId: cfg.musicTrackId,
+      });
+
+      gameModeRef.current = 'level';
+      setGameMode('level');
+      setScore(0);
+      setBotScores(toBotHudScores(match));
+      setRunSummary(null);
+      syncPowerUpHud(null);
+      syncAbilityHud(null, null);
+      const obj = getLevelObjective(levelNumber, cfg);
+      const initProgress = evaluateLevelObjectiveProgress({
+        levelNumber,
+        botCount: cfg.botCount,
+        botsEliminated: 0,
+        foodsEaten: 0,
+        score: 0,
+        maxLength: match.snakes[0]?.segments.length ?? 4,
+        elapsedMs: 0,
+        ratsCaught: 0,
+        allBotsEliminated: false,
+      });
+      syncLevelObjectiveHud({
+        title: obj.title,
+        progressLabel: initProgress.progressLabel,
+        completed: false,
+      });
+      setPauseSelectedIndex(0);
+      setGameOverSelectedIndex(0);
+      setLevelVictoryFocusIndex(0);
+      gameStateRef.current = 'playing';
+      applyCursorVisibility(true);
+      setGameState('playing');
+      soundManager.playStart();
+    },
+    [applyCursorVisibility, resetMatchLiveStats, syncAbilityHud, syncLevelObjectiveHud, syncPowerUpHud],
+  );
+
+  // Name-gated launch wrappers
+  const requestStartSinglePlayer = useCallback(() => {
+    if (!saveDataRef.current.playerName) {
+      setPendingLaunch({ type: 'single' });
+      return;
+    }
+    launchSinglePlayerImmediate();
+  }, [launchSinglePlayerImmediate]);
+
+  const requestStartBotMatch = useCallback(() => {
+    if (!saveDataRef.current.playerName) {
+      setPendingLaunch({ type: 'bots' });
+      return;
+    }
+    launchBotMatchImmediate();
+  }, [launchBotMatchImmediate]);
+
+  const requestStartLevel = useCallback(
+    (levelNumber: number) => {
+      if (!saveDataRef.current.playerName) {
+        setPendingLaunch({ type: 'level', levelNumber });
+        return;
+      }
+      launchLevelImmediate(levelNumber);
+    },
+    [launchLevelImmediate],
+  );
+
+  const handleConfirmPromptName = useCallback(
+    (trimmedName: string) => {
+      commitSaveData((prev) => ({
+        ...prev,
+        playerName: trimmedName,
+      }));
+      const pending = pendingLaunchRef.current;
+      pendingLaunchRef.current = null;
+      setPendingLaunch(null);
+      if (pending?.type === 'single') {
+        launchSinglePlayerImmediate();
+      } else if (pending?.type === 'bots') {
+        launchBotMatchImmediate();
+      } else if (pending?.type === 'level') {
+        launchLevelImmediate(pending.levelNumber);
+      }
+    },
+    [
+      commitSaveData,
+      launchBotMatchImmediate,
+      launchLevelImmediate,
+      launchSinglePlayerImmediate,
+    ],
+  );
+
+  const restartActiveMode = useCallback(() => {
+    flushBufferedProgress(true);
+    // Restarting mid-match forfeits consecutive streak eligibility cleanly
+    if (
+      (gameModeRef.current === 'bots' || gameModeRef.current === 'level') &&
+      (gameStateRef.current === 'playing' || gameStateRef.current === 'paused')
+    ) {
+      commitSaveData((prev) =>
+        recordMatchOutcome(prev, {
+          won: false,
+          eligible: false,
+          botCount: botMatchRef.current?.botCount ?? 1,
+          score: botMatchRef.current?.snakes[0]?.score ?? 0,
+          playerHadZeroCollisions: false,
+          levelNumber: activeLevelNumberRef.current ?? undefined,
+        }).save,
+      );
+    }
+
+    soundManager.playRestart();
+    if (
+      gameModeRef.current === 'level' &&
+      activeLevelNumberRef.current !== null
+    ) {
+      launchLevelImmediate(activeLevelNumberRef.current);
+    } else if (gameModeRef.current === 'bots') {
+      launchBotMatchImmediate(botCountRef.current, botSpeedRef.current);
+    } else {
+      launchSinglePlayerImmediate();
+    }
+  }, [
+    commitSaveData,
+    flushBufferedProgress,
+    launchBotMatchImmediate,
+    launchLevelImmediate,
+    launchSinglePlayerImmediate,
+  ]);
+
+  const pauseGame = useCallback(() => {
+    if (gameStateRef.current !== 'playing') return;
+    flushBufferedProgress(true);
+    soundManager.playPause();
+    setPauseSelectedIndex(0);
+    gameStateRef.current = 'paused';
+    syncCursorVisibility();
+    setGameState('paused');
+  }, [flushBufferedProgress, syncCursorVisibility]);
+
+  const resumeGame = useCallback(() => {
+    if (gameStateRef.current !== 'paused') return;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    soundManager.playResume();
+    gameStateRef.current = 'playing';
+    syncCursorVisibility();
+    setGameState('playing');
+  }, [syncCursorVisibility]);
+
+  const togglePause = useCallback(() => {
+    if (gameStateRef.current === 'playing') {
+      pauseGame();
+    } else if (gameStateRef.current === 'paused') {
+      resumeGame();
+    }
+  }, [pauseGame, resumeGame]);
+
+  const abandonMidMatchIfNeeded = useCallback(() => {
+    flushBufferedProgress(true);
+    if (
+      (gameModeRef.current === 'bots' || gameModeRef.current === 'level') &&
+      (gameStateRef.current === 'playing' || gameStateRef.current === 'paused')
+    ) {
+      commitSaveData((prev) =>
+        recordMatchOutcome(prev, {
+          won: false,
+          eligible: false,
+          botCount: botMatchRef.current?.botCount ?? 1,
+          score: botMatchRef.current?.snakes[0]?.score ?? 0,
+          playerHadZeroCollisions: false,
+          levelNumber: activeLevelNumberRef.current ?? undefined,
+        }).save,
+      );
+    }
+  }, [commitSaveData, flushBufferedProgress]);
+
+  const goToMainMenu = useCallback(() => {
+    abandonMidMatchIfNeeded();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    soundManager.playMenuSelect();
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    snakeStateRef.current = null;
+    botMatchRef.current = null;
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    gameModeRef.current = 'single';
+    setGameMode('single');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(0);
+    menuSelectedRef.current = 0;
+    setMenuSelectedIndex(0);
+    gameStateRef.current = 'title';
+    syncCursorVisibility();
+    setGameState('title');
+  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud]);
+
+  const goToLevelSelect = useCallback(() => {
+    abandonMidMatchIfNeeded();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    soundManager.playMenuSelect();
+    const curLvl = activeLevelNumberRef.current ?? activeConfigLevelNumberRef.current ?? 1;
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    snakeStateRef.current = null;
+    botMatchRef.current = null;
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    gameModeRef.current = 'level';
+    setGameMode('level');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(0);
+    setLockedLevelMessage(null);
+    const nextIdx = Math.max(0, Math.min(TOTAL_LEVELS - 1, curLvl - 1));
+    levelSelectFocusIndexRef.current = nextIdx;
+    setLevelSelectFocusIndex(nextIdx);
+    gameStateRef.current = 'levels';
+    syncCursorVisibility();
+    setGameState('levels');
+  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud]);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    try {
+      if (!document.fullscreenElement) {
+        const target = document.documentElement;
+        try {
+          await target.requestFullscreen({ navigationUI: 'hide' });
+        } catch {
+          await target.requestFullscreen();
+        }
+        isFullscreenRef.current = true;
+        setIsFullscreen(true);
+        applyCursorVisibility(true);
+      } else {
+        await document.exitFullscreen();
+        isFullscreenRef.current = false;
+        setIsFullscreen(false);
+        syncCursorVisibility();
+      }
+    } catch {
+      // Fullscreen may be blocked by iframe sandbox permissions
+    }
+  }, [applyCursorVisibility, syncCursorVisibility]);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      const nextFullscreen = Boolean(document.fullscreenElement);
+      const wasFullscreen = wasFullscreenRef.current;
+      wasFullscreenRef.current = nextFullscreen;
+      isFullscreenRef.current = nextFullscreen;
+      setIsFullscreen(nextFullscreen);
+
+      if (nextFullscreen) {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        applyCursorVisibility(true);
+        requestAnimationFrame(() => {
+          applyCursorVisibility(true);
+        });
+      } else {
+        syncCursorVisibility();
+        if (wasFullscreen && gameStateRef.current === 'playing') {
+          pauseGame();
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [applyCursorVisibility, pauseGame, syncCursorVisibility]);
+
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<GameSettings>) => {
+      if (
+        patch.selectedSkinId !== undefined ||
+        patch.selectedBackgroundId !== undefined ||
+        patch.selectedMusicTrackId !== undefined ||
+        patch.selectedSoundEffectId !== undefined ||
+        patch.selectedSoundPackId !== undefined
+      ) {
+        soundManager.playMenuSelect();
+      }
+      commitSaveData((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...patch,
+        },
+      }));
+    },
+    [commitSaveData],
+  );
+
+  const showLockedLevelMessage = useCallback((levelNumber: number) => {
+    const prev = Math.max(1, levelNumber - 1);
+    const msg = `LEVEL ${String(levelNumber).padStart(2, '0')} is locked. Complete LEVEL ${String(prev).padStart(2, '0')} to unlock it.`;
+    setLockedLevelMessage(msg);
+    if (lockedLevelTimerRef.current !== null) {
+      window.clearTimeout(lockedLevelTimerRef.current);
+    }
+    lockedLevelTimerRef.current = window.setTimeout(() => {
+      setLockedLevelMessage((cur) => (cur === msg ? null : cur));
+      lockedLevelTimerRef.current = null;
+    }, 2800);
+  }, []);
+
+  const clearLockedLevelMessage = useCallback(() => {
+    if (lockedLevelTimerRef.current !== null) {
+      window.clearTimeout(lockedLevelTimerRef.current);
+      lockedLevelTimerRef.current = null;
+    }
+    setLockedLevelMessage(null);
+  }, []);
+
+  const showCustomNotice = useCallback((msg: string) => {
+    setCustomNoticeMessage(msg);
+    window.setTimeout(() => {
+      setCustomNoticeMessage((cur) => (cur === msg ? null : cur));
+    }, 2600);
+  }, []);
+
+  const showWalletToast = useCallback((msg: string) => {
+    setWalletToast(msg);
+    if (walletToastTimerRef.current !== null) {
+      window.clearTimeout(walletToastTimerRef.current);
+    }
+    walletToastTimerRef.current = window.setTimeout(() => {
+      setWalletToast((cur) => (cur === msg ? null : cur));
+      walletToastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  const handleSelectOrPurchaseCosmetic = useCallback(
+    (category: ShopCategory, itemId: string) => {
+      const curSave = saveDataRef.current;
+      const equipAttempt = equipOwnedCosmetic(curSave, category, itemId);
+      if (equipAttempt.ok) {
+        soundManager.playMenuSelect();
+        commitSaveData(() => equipAttempt.save);
+        setCustomNoticeMessage(null);
+        showWalletToast('Equipped!');
+        return;
+      }
+
+      const buyAttempt = purchaseShopItem(curSave, category, itemId);
+      if (buyAttempt.ok) {
+        const equipped = equipOwnedCosmetic(buyAttempt.save, category, itemId);
+        soundManager.playVictory();
+        commitSaveData(() => equipped.save);
+        showCustomNotice('Unlocked and equipped!');
+        showWalletToast('Unlocked and equipped!');
+        return;
+      }
+
+      soundManager.playCollision();
+      const reason = buyAttempt.reason ?? 'Locked cosmetic.';
+      showCustomNotice(reason);
+      showWalletToast(reason);
+    },
+    [commitSaveData, showCustomNotice, showWalletToast],
+  );
+
+  // Shop Actions
+  const handleShopPreviewItem = useCallback(
+    (item: ShopCatalogItem) => {
+      if (item.category === 'skins') {
+        soundManager.playMenuMove();
+        shopPreviewSkinIdRef.current = item.id;
+        setShopPreviewSkinId(item.id);
+      }
+    },
+    [],
+  );
+
+  const handleShopBuyItem = useCallback(
+    (item: ShopCatalogItem) => {
+      const res = purchaseShopItem(
+        saveDataRef.current,
+        item.category,
+        item.id,
+      );
+      if (!res.ok) {
+        soundManager.playCollision();
+        setShopFeedback({
+          type: 'error',
+          text: res.reason ?? 'Purchase failed.',
+        });
+        return;
+      }
+      commitSaveData(() => res.save);
+      soundManager.playVictory();
+      const exclusiveLeg = getExclusiveLegendaryAbility(item.id);
+      const unlockedAbilityName =
+        item.abilityUnlock === 'infinite-magnet'
+          ? 'Infinite Magnet'
+          : item.abilityUnlock === 'eternal-shield'
+            ? 'Eternal Shield'
+            : item.abilityUnlock === 'double-bites'
+              ? 'Double Bites'
+              : null;
+      setShopFeedback({
+        type: 'success',
+        text: exclusiveLeg
+          ? `Purchased ${item.name} (${item.price.toLocaleString()} coins)! Exclusive "${exclusiveLeg.name}" activates automatically when equipped.`
+          : unlockedAbilityName
+            ? `Purchased ${item.name} (${item.price.toLocaleString()} coins)! Permanently unlocked ${unlockedAbilityName} (toggle anytime in Settings).`
+            : `Purchased ${item.name} for ${item.price.toLocaleString()} coins. Click Equip to wear it.`,
+      });
+    },
+    [commitSaveData],
+  );
+
+  const handleShopEquipItem = useCallback(
+    (item: ShopCatalogItem) => {
+      const res = equipOwnedCosmetic(
+        saveDataRef.current,
+        item.category,
+        item.id,
+      );
+      if (!res.ok) {
+        setShopFeedback({
+          type: 'error',
+          text: res.reason ?? 'Item is locked.',
+        });
+        return;
+      }
+      commitSaveData(() => res.save);
+      soundManager.playMenuSelect();
+      setShopFeedback({
+        type: 'success',
+        text: `Equipped ${item.name}.`,
+      });
+    },
+    [commitSaveData],
+  );
+
+  // Rewards Hub Actions
+  const handleClaimDailyReward = useCallback(() => {
+    const res = claimDailyReward(saveDataRef.current);
+    if (!res.ok) {
+      soundManager.playMenuMove();
+      setRewardsClaimToast(res.reason ?? 'Already claimed today.');
+      return;
+    }
+    commitSaveData(() => res.save);
+    soundManager.playVictory();
+    setRewardsClaimToast(`Claimed +${res.amountAwarded} Coins (Daily Reward)!`);
+  }, [commitSaveData]);
+
+  const handleClaimAchievementReward = useCallback(
+    (id: AchievementId) => {
+      const res = claimAchievementReward(saveDataRef.current, id);
+      if (!res.ok) {
+        soundManager.playMenuMove();
+        return;
+      }
+      commitSaveData(() => res.save);
+      soundManager.playVictory();
+      setRewardsClaimToast(
+        `Claimed +${res.amountAwarded} Coins (${res.transaction?.label ?? 'Achievement'})!`,
+      );
+    },
+    [commitSaveData],
+  );
+
+  const handleSpinWheelComplete = useCallback(
+    (segmentId: string) => {
+      const res = performSpinWheelReward(saveDataRef.current, segmentId);
+      setSpinWheelResult(res);
+      if (!res.ok) {
+        soundManager.playCollision();
+        setRewardsClaimToast(res.reason ?? 'Spin failed.');
+        return;
+      }
+      commitSaveData(() => res.save);
+      soundManager.playVictory();
+      const summary =
+        res.unlockedCategory === 'coins'
+          ? res.alreadyOwnedFallback
+            ? `${res.unlockedItemName}`
+            : `Won +${res.coinsAwarded} Coins!`
+          : `Unlocked ${res.unlockedItemName ?? res.segment?.label ?? 'Reward'}!`;
+      setRewardsClaimToast(`Daily Spin: ${summary}`);
+    },
+    [commitSaveData],
+  );
+
+  const handleOpenMysteryBox = useCallback(
+    (boxId: string): MysteryBoxOpenResult => {
+      const res = openMysteryBox(saveDataRef.current, boxId);
+      if (res.ok) {
+        commitSaveData(() => res.save);
+        soundManager.playVictory();
+        if (res.reward) {
+          setRewardsClaimToast(`Mystery Box Opened: ${res.reward.label}!`);
+        }
+      } else {
+        soundManager.playCollision();
+      }
+      return res;
+    },
+    [commitSaveData],
+  );
+
+  const handleEquipOwnedCosmetic = useCallback(
+    (category: ShopCategory, itemId: string) => {
+      const res = equipOwnedCosmetic(saveDataRef.current, category, itemId);
+      if (res.ok) {
+        commitSaveData(() => res.save);
+        soundManager.playMenuSelect();
+      } else {
+        soundManager.playCollision();
+      }
+    },
+    [commitSaveData],
+  );
+
+  // Level Config Actions
+  const handleUpdateLevelConfig = useCallback(
+    (levelNumber: number, patch: Partial<LevelConfig>) => {
+      soundManager.playMenuMove();
+      commitSaveData((prev) =>
+        updateLevelConfiguration(prev, levelNumber, patch),
+      );
+    },
+    [commitSaveData],
+  );
+
+  const handleRandomizeLevelConfig = useCallback(
+    (levelNumber: number) => {
+      soundManager.playMenuSelect();
+      commitSaveData((prev) => {
+        const cur = prev.levels[levelNumber];
+        if (!cur || !cur.unlocked) return prev;
+        const randomized = randomizeLevelConfig(
+          cur.config,
+          prev.ownedSkins,
+          prev.ownedBackgrounds,
+          prev.ownedMusic,
+        );
+        return updateLevelConfiguration(prev, levelNumber, randomized);
+      });
+    },
+    [commitSaveData],
+  );
+
+  const openCustomizations = useCallback(
+    (
+      category: CustomizationCategory = 'skins',
+      origin: 'title' | 'settings' = 'title',
+    ) => {
+      customizationReturnStateRef.current = origin;
+      const selectedCat = getSkinCategory(settingsRef.current.selectedSkinId);
+      const catSkins = getSkinsByCategory(selectedCat);
+      const skinIdx = catSkins.findIndex(
+        (s) => s.id === settingsRef.current.selectedSkinId,
+      );
+      const safeSkinIdx = skinIdx >= 0 ? skinIdx : 0;
+      skinCategoryRef.current = selectedCat;
+      setSkinCategory(selectedCat);
+      skinCarouselIndexRef.current = safeSkinIdx;
+      setSkinCarouselIndex(safeSkinIdx);
+
+      const bgIdx = BACKGROUND_THEMES.findIndex(
+        (b) => b.id === settingsRef.current.selectedBackgroundId,
+      );
+      const safeBgIdx = bgIdx >= 0 ? bgIdx : 0;
+      bgCarouselIndexRef.current = safeBgIdx;
+      setBgCarouselIndex(safeBgIdx);
+
+      setCustomNoticeMessage(null);
+      setLiveBgPeek(false);
+      customizationScreenModeRef.current = 'hub';
+      setCustomizationScreenMode('hub');
+      customizationHubIndexRef.current = 0;
+      setCustomizationHubIndex(0);
+      customSubFocusRowRef.current = 0;
+      setCustomSubFocusRow(0);
+      customSubFocusColRef.current = 0;
+      setCustomSubFocusCol(0);
+      customizationCategoryRef.current = category;
+      setCustomizationCategory(category);
+      setGameState('customizations');
+    },
+    [],
+  );
+
+  const openCustomizationCategory = useCallback((cat: CustomizationCategory) => {
+    soundManager.playMenuSelect();
+    if (cat !== 'music' && soundManager.getPreviewTrackId() !== null) {
+      soundManager.stopPreviewTrack();
+      setPreviewingTrackId(null);
+    }
+    if (cat !== 'effects') {
+      soundManager.stopSfxPreview();
+    }
+    setCustomNoticeMessage(null);
+    setLiveBgPeek(false);
+    const hubIdx = CUSTOMIZATION_HUB_ITEMS.findIndex((item) => item.id === cat);
+    if (hubIdx >= 0) {
+      customizationHubIndexRef.current = hubIdx;
+      setCustomizationHubIndex(hubIdx);
+    }
+    if (cat === 'skins') {
+      const selectedCat = getSkinCategory(settingsRef.current.selectedSkinId);
+      const catSkins = getSkinsByCategory(selectedCat);
+      const skinIdx = catSkins.findIndex(
+        (s) => s.id === settingsRef.current.selectedSkinId,
+      );
+      const safeSkinIdx = skinIdx >= 0 ? skinIdx : 0;
+      skinCategoryRef.current = selectedCat;
+      setSkinCategory(selectedCat);
+      skinCarouselIndexRef.current = safeSkinIdx;
+      setSkinCarouselIndex(safeSkinIdx);
+    }
+    const defaultCol = getDefaultColForRow(cat, 0);
+    customizationCategoryRef.current = cat;
+    setCustomizationCategory(cat);
+    customizationScreenModeRef.current = 'subpage';
+    setCustomizationScreenMode('subpage');
+    customSubFocusRowRef.current = 0;
+    setCustomSubFocusRow(0);
+    customSubFocusColRef.current = defaultCol;
+    setCustomSubFocusCol(defaultCol);
+  }, []);
+
+  const backToCustomizationHub = useCallback(() => {
+    soundManager.playMenuSelect();
+    soundManager.stopPreviewTrack();
+    soundManager.stopSfxPreview();
+    setPreviewingTrackId(null);
+    setCustomNoticeMessage(null);
+    setLiveBgPeek(false);
+    customizationScreenModeRef.current = 'hub';
+    setCustomizationScreenMode('hub');
+    const hubIdx = CUSTOMIZATION_HUB_ITEMS.findIndex(
+      (item) => item.id === customizationCategoryRef.current,
+    );
+    const resolvedIdx = hubIdx >= 0 ? hubIdx : 0;
+    customizationHubIndexRef.current = resolvedIdx;
+    setCustomizationHubIndex(resolvedIdx);
+  }, []);
+
+  const exitCustomizations = useCallback(() => {
+    soundManager.playMenuSelect();
+    soundManager.stopPreviewTrack();
+    soundManager.stopSfxPreview();
+    setPreviewingTrackId(null);
+    setCustomNoticeMessage(null);
+    setLiveBgPeek(false);
+    customizationScreenModeRef.current = 'hub';
+    setCustomizationScreenMode('hub');
+    setGameState(customizationReturnStateRef.current);
+  }, []);
+
+  const handleSubFocusChange = useCallback((row: number, col?: 0 | 1) => {
+    customSubFocusRowRef.current = row;
+    setCustomSubFocusRow(row);
+    const nextCol =
+      col ?? getDefaultColForRow(customizationCategoryRef.current, row);
+    customSubFocusColRef.current = nextCol;
+    setCustomSubFocusCol(nextCol);
+  }, []);
+
+  const handleSelectSkinCategory = useCallback((cat: SkinCategoryId) => {
+    if (cat !== skinCategoryRef.current) {
+      soundManager.playMenuMove();
+    }
+    skinCategoryRef.current = cat;
+    setSkinCategory(cat);
+    const catSkins = getSkinsByCategory(cat);
+    const equippedIdx = catSkins.findIndex(
+      (s) => s.id === settingsRef.current.selectedSkinId,
+    );
+    const nextIdx = equippedIdx >= 0 ? equippedIdx : 0;
+    skinCarouselIndexRef.current = nextIdx;
+    setSkinCarouselIndex(nextIdx);
+    setCustomNoticeMessage(null);
+  }, []);
+
+  const setCarouselIndexWithSound = useCallback((idx: number) => {
+    const catSkins = getSkinsByCategory(skinCategoryRef.current);
+    const total = Math.max(1, catSkins.length);
+    const next = ((idx % total) + total) % total;
+    if (next !== skinCarouselIndexRef.current) {
+      soundManager.playMenuMove();
+    }
+    skinCarouselIndexRef.current = next;
+    setSkinCarouselIndex(next);
+  }, []);
+
+  const stepSkinCarousel = useCallback((delta: number) => {
+    const catSkins = getSkinsByCategory(skinCategoryRef.current);
+    const total = Math.max(1, catSkins.length);
+    const next =
+      (((skinCarouselIndexRef.current + delta) % total) + total) % total;
+    soundManager.playMenuMove();
+    skinCarouselIndexRef.current = next;
+    setSkinCarouselIndex(next);
+  }, []);
+
+  const setBgCarouselIndexWithSound = useCallback((idx: number) => {
+    const total = BACKGROUND_THEMES.length;
+    const next = ((idx % total) + total) % total;
+    if (next !== bgCarouselIndexRef.current) {
+      soundManager.playMenuMove();
+    }
+    bgCarouselIndexRef.current = next;
+    setBgCarouselIndex(next);
+  }, []);
+
+  const stepBgCarousel = useCallback((delta: number) => {
+    const total = BACKGROUND_THEMES.length;
+    const next =
+      (((bgCarouselIndexRef.current + delta) % total) + total) % total;
+    soundManager.playMenuMove();
+    bgCarouselIndexRef.current = next;
+    setBgCarouselIndex(next);
+  }, []);
+
+  const handleToggleTrackPreview = useCallback((trackId: MusicTrackId) => {
+    if (soundManager.getPreviewTrackId() === trackId) {
+      soundManager.stopPreviewTrack();
+      setPreviewingTrackId(null);
+    } else {
+      soundManager.startPreviewTrack(trackId);
+      setPreviewingTrackId(trackId);
+    }
+  }, []);
+
+  const handlePreviewSfx = useCallback((key: keyof SfxToggles) => {
+    switch (key) {
+      case 'eat':
+        soundManager.playEat(true);
+        break;
+      case 'collision':
+        soundManager.playCollision(true);
+        break;
+      case 'gameover':
+        soundManager.playGameOver(true);
+        break;
+      case 'click':
+        soundManager.playMenuSelect(true);
+        break;
+      case 'start':
+        soundManager.playStart(true);
+        break;
+      case 'score':
+        soundManager.playAchievement(true);
+        break;
+    }
+  }, []);
+
+  const activateMainMenuOption = useCallback(
+    (id: MenuOption['id']) => {
+      soundManager.playMenuSelect();
+      switch (id) {
+        case 'play':
+          requestStartSinglePlayer();
+          break;
+        case 'multiplayer':
+          setMultiplayerSelectedIndex(0);
+          setGameState('multiplayer');
+          break;
+        case 'wallet':
+          walletSectionRef.current = 'skins';
+          setWalletSection('skins');
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+          walletSkinIndexRef.current = 0;
+          setWalletSkinIndex(0);
+          walletBgIndexRef.current = 0;
+          setWalletBgIndex(0);
+          walletEffectRowRef.current = 0;
+          setWalletEffectRow(0);
+          walletEffectColRef.current = 0;
+          setWalletEffectCol(0);
+          walletMusicRowRef.current = WALLET_MUSIC_TRACKS_START_ROW;
+          setWalletMusicRow(WALLET_MUSIC_TRACKS_START_ROW);
+          walletMusicColRef.current = 1;
+          setWalletMusicCol(1);
+          walletMoneySectionRef.current = 0;
+          setWalletMoneySection(0);
+          walletFooterColRef.current = 0;
+          setWalletFooterCol(0);
+          setWalletToast(null);
+          setGameState('wallet');
+          break;
+        case 'rewards':
+          rewardsSubViewRef.current = 'hub';
+          setRewardsSubView('hub');
+          setRewardsClaimToast(null);
+          setSpinWheelResult(null);
+          rewardsFocusRowRef.current = 0;
+          setRewardsFocusRow(0);
+          setGameState('rewards');
+          break;
+        case 'shop': {
+          const defaultItems = getShopSkinsByCategory('normal');
+          const equippedMatch = defaultItems.find(
+            (it) => it.id === settingsRef.current.selectedSkinId,
+          );
+          const initialId = equippedMatch?.id ?? defaultItems[0]?.id ?? null;
+          shopCategoryRef.current = 'normal';
+          setShopCategory('normal');
+          setShopFeedback(null);
+          shopPreviewSkinIdRef.current = initialId;
+          setShopPreviewSkinId(initialId);
+          shopFocusRowRef.current = 1;
+          setShopFocusRow(1);
+          shopFocusColRef.current = 0;
+          setShopFocusCol(0);
+          setGameState('shop');
+          break;
+        }
+        case 'profile':
+          setProfileFocusRow(0);
+          setGameState('profile');
+          break;
+        case 'settings':
+          settingsFocusRowRef.current = 0;
+          setSettingsFocusRow(0);
+          setGameState('settings');
+          break;
+        case 'fullscreen':
+          void toggleFullscreen();
+          break;
+      }
+    },
+    [requestStartSinglePlayer, toggleFullscreen],
+  );
+
+  const activateMultiplayerOption = useCallback(
+    (id: MultiplayerOption['id']) => {
+      soundManager.playMenuSelect();
+      switch (id) {
+        case 'botsetup':
+          setBotSetupFocusRow(0);
+          setGameState('botsetup');
+          break;
+        case 'room':
+          roomFocusIndexRef.current = 0;
+          setRoomFocusIndex(0);
+          setGameState('room');
+          break;
+        case 'levels': {
+          clearLockedLevelMessage();
+          let highestUnlocked = 1;
+          for (let lvl = TOTAL_LEVELS; lvl >= 1; lvl--) {
+            if (saveDataRef.current.levels[lvl]?.unlocked) {
+              highestUnlocked = lvl;
+              break;
+            }
+          }
+          const targetIdx = Math.max(0, highestUnlocked - 1);
+          levelSelectFocusIndexRef.current = targetIdx;
+          setLevelSelectFocusIndex(targetIdx);
+          setGameState('levels');
+          break;
+        }
+        case 'back':
+          setGameState('title');
+          break;
+      }
+    },
+    [],
+  );
+
+  // Canvas resize & high-DPI scaling
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+
+    const resize = () => {
+      const rect = container.getBoundingClientRect();
+      const width = Math.max(320, Math.floor(rect.width));
+      const height = Math.max(320, Math.floor(rect.height));
+      viewportRef.current = { width, height };
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+
+      const activeCols =
+        snakeStateRef.current?.cols ?? botMatchRef.current?.cols ?? null;
+      const activeRows =
+        snakeStateRef.current?.rows ?? botMatchRef.current?.rows ?? null;
+
+      if (
+        activeCols &&
+        activeRows &&
+        (gameStateRef.current === 'playing' ||
+          gameStateRef.current === 'paused' ||
+          gameStateRef.current === 'dying' ||
+          gameStateRef.current === 'gameover' ||
+          gameStateRef.current === 'levelvictory')
+      ) {
+        gridRef.current = fitGridToViewport(
+          activeCols,
+          activeRows,
+          width,
+          height,
+        );
+      } else {
+        gridRef.current = computeGridDimensions(width, height);
+      }
+
+      if (bgSnakesRef.current.length === 0) {
+        bgSnakesRef.current = createBackgroundSnakes(width, height);
+      }
+      lastFrozenDrawKeyRef.current = '';
+      ensureRafRef.current();
+    };
+
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
+    window.addEventListener('resize', resize);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
+
+  // Main 60 FPS requestAnimationFrame loop (mounted once, pauses when arena is frozen)
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+    let lastModalCanvasDrawMs = 0;
+
+    const frame = (now: number) => {
+      rafId = 0;
+      const rawDtSec = (now - lastTime) / 1000;
+      lastTime = now;
+      const dtSec = Math.min(Math.max(rawDtSec, 0), 0.05);
+      const dtMs = dtSec * 1000;
+
+      const state = gameStateRef.current;
+      const mode = gameModeRef.current;
+      const { width, height } = viewportRef.current;
+      const currentSettings = settingsRef.current;
+      const levelCfg =
+        mode === 'level' ? activeLevelConfigRef.current : null;
+      const effectiveSkinId =
+        levelCfg?.playerSkinId ?? currentSettings.selectedSkinId;
+      const activeSkin = getSkinById(effectiveSkinId);
+      const effectiveSpeedPreset: SpeedPreset = levelCfg
+        ? levelSpeedToPresets(levelCfg.gameSpeed).speedPreset
+        : currentSettings.speedPreset;
+
+      // 1. Update decorative background snakes only in menu states (hidden during live Background Peek)
+      const inMenuState =
+        state === 'title' ||
+        state === 'multiplayer' ||
+        state === 'room' ||
+        state === 'botsetup' ||
+        state === 'levels' ||
+        state === 'levelconfig' ||
+        state === 'wallet' ||
+        state === 'rewards' ||
+        state === 'shop' ||
+        state === 'profile' ||
+        (state === 'customizations' && !liveBgPeekRef.current) ||
+        state === 'skins' ||
+        state === 'settings';
+      const targetBgOpacity =
+        inMenuState && currentSettings.backgroundSnakesEnabled ? 1 : 0;
+
+      if (bgOpacityRef.current < targetBgOpacity) {
+        bgOpacityRef.current = Math.min(
+          targetBgOpacity,
+          bgOpacityRef.current + dtSec * 3.5,
+        );
+      } else if (bgOpacityRef.current > targetBgOpacity) {
+        bgOpacityRef.current = Math.max(
+          targetBgOpacity,
+          bgOpacityRef.current - dtSec * 4.5,
+        );
+      }
+
+      if (
+        bgOpacityRef.current > 0.01 &&
+        currentSettings.backgroundSnakesEnabled
+      ) {
+        stepBackgroundSnakes(bgSnakesRef.current, dtSec, width, height);
+      }
+
+      // Advance dying transition animation before showing result card / level victory
+      if (state === 'dying') {
+        stepParticlePool(particlePoolRef.current, dtSec);
+        if (deathAgeRef.current !== null) {
+          deathAgeRef.current += dtSec;
+          const targetDeathDur = currentSettings.vfx.deathAnimation
+            ? DEATH_ANIMATION_DURATION_SEC
+            : 0.1;
+          if (deathAgeRef.current >= targetDeathDur) {
+            if (pendingOutcomeRef.current === 'lost') {
+              soundManager.playGameOver();
+            }
+            const nextResultState = pendingNextStateRef.current;
+            gameStateRef.current = nextResultState;
+            setGameState(nextResultState);
+          }
+        }
+      }
+
+      // Advance fading dead bot timers smoothly
+      if (
+        (mode === 'bots' || mode === 'level') &&
+        (state === 'playing' || state === 'dying') &&
+        deadBotFadeRef.current.size > 0
+      ) {
+        for (const [botId, age] of deadBotFadeRef.current.entries()) {
+          const nextAge = age + dtSec;
+          if (nextAge >= 0.9) {
+            deadBotFadeRef.current.delete(botId);
+          } else {
+            deadBotFadeRef.current.set(botId, nextAge);
+          }
+        }
+      }
+
+      // 2. Update active gameplay ONLY when state === 'playing'
+      let tickProgress = 1;
+      let botTickProgress = 1;
+
+      // Exclusive Power Snake Abilities ONLY activate when the matching power snake is equipped and enabled in Settings
+      const abilitiesAllowedInMode =
+        mode === 'single' || mode === 'bots' || mode === 'level';
+      const playerAbilities: ActivePlayerAbilities =
+        resolveEquippedSnakeAbilities({
+          selectedSkinId: effectiveSkinId,
+          ownedSkins: saveDataRef.current.ownedSkins,
+          settings: currentSettings,
+          abilitiesAllowedInMode,
+        });
+
+      if (mode === 'single') {
+        const snake = snakeStateRef.current;
+
+        if (state === 'playing' && snake && snake.alive) {
+          // Advance power-ups, magnet pull, and wild rat timers continuously
+          const fxRes = stepSinglePlayerEffects(
+            snakeStateRef.current!,
+            dtMs,
+            Math.random,
+            playerAbilities,
+          );
+          snakeStateRef.current = fxRes.state;
+
+          if (fxRes.ratSpawned) {
+            soundManager.playRatSpawn();
+          }
+          if (fxRes.magnetAteFoodPoint) {
+            soundManager.playEat();
+            eatEffectAgeRef.current = 0;
+            if (currentSettings.vfx.eatParticles) {
+              const burstCount = Math.max(
+                6,
+                Math.round(14 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+              );
+              if (playerAbilities.tripleFruit) {
+                spawnTripleFruitBurst(
+                  particlePoolRef.current,
+                  fxRes.magnetAteFoodPoint.x,
+                  fxRes.magnetAteFoodPoint.y,
+                  burstCount + 8,
+                  Math.random,
+                  fxRes.magnetAteFoodKind ?? undefined,
+                );
+              } else {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  fxRes.magnetAteFoodPoint.x,
+                  fxRes.magnetAteFoodPoint.y,
+                  burstCount,
+                  Math.random,
+                  undefined,
+                  fxRes.magnetAteFoodKind ?? undefined,
+                );
+              }
+            }
+          }
+          if (fxRes.caughtRatPoint) {
+            soundManager.playRatCatch();
+            if (currentSettings.vfx.eatParticles) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                fxRes.caughtRatPoint.x,
+                fxRes.caughtRatPoint.y,
+                Math.max(
+                  10,
+                  Math.round(22 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+                ),
+                Math.random,
+                '#FFFFFF',
+              );
+            }
+          }
+          if (fxRes.hudScoreChanged) {
+            const latestScore = snakeStateRef.current.score;
+            soundManager.setScoreIntensity(latestScore);
+            setScore(latestScore);
+            const beatBest = latestScore > highScoreRef.current;
+            if (beatBest) {
+              highScoreRef.current = latestScore;
+              setDisplayHighScore(latestScore);
+              if (now - lastLiveFlushMsRef.current >= 5000) {
+                lastLiveFlushMsRef.current = now;
+                commitSaveData((prev) => ({
+                  ...prev,
+                  highScore: Math.max(prev.highScore, latestScore),
+                }));
+              }
+            }
+            if (latestScore > 0 && (latestScore % 5 === 0 || beatBest || fxRes.caughtRatPoint)) {
+              soundManager.playAchievement();
+            }
+          }
+
+          const intervalMs = getEffectiveIntervalMs(
+            getTickIntervalMs(
+              snakeStateRef.current.score,
+              effectiveSpeedPreset,
+            ),
+            snakeStateRef.current,
+          );
+          tickAccumulatorRef.current += dtMs;
+
+          if (eatEffectAgeRef.current !== null) {
+            eatEffectAgeRef.current += dtSec;
+            if (eatEffectAgeRef.current > 0.4) {
+              eatEffectAgeRef.current = null;
+            }
+          }
+
+          stepParticlePool(particlePoolRef.current, dtSec);
+
+          let steps = 0;
+          while (tickAccumulatorRef.current >= intervalMs && steps < 2) {
+            tickAccumulatorRef.current -= intervalMs;
+            steps++;
+
+            const tickRes = stepSnakeWithEvents(
+              snakeStateRef.current!,
+              Math.random,
+              playerAbilities,
+            );
+            const nextSnake = tickRes.state;
+            snakeStateRef.current = nextSnake;
+
+            if (tickRes.eternalShieldTriggered) {
+              soundManager.playShieldPickup();
+              if (currentSettings.vfx.eatParticles && nextSnake.segments[0]) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  nextSnake.segments[0].x,
+                  nextSnake.segments[0].y,
+                  18,
+                  Math.random,
+                  '#38BDF8',
+                );
+              }
+            }
+
+            if (tickRes.collectedPowerUp === 'magnet') {
+              soundManager.playMagnetPickup();
+              if (currentSettings.vfx.eatParticles && nextSnake.segments[0]) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  nextSnake.segments[0].x,
+                  nextSnake.segments[0].y,
+                  14,
+                  Math.random,
+                  '#FB7185',
+                );
+              }
+            } else if (tickRes.collectedPowerUp === 'shield') {
+              soundManager.playShieldPickup();
+              if (currentSettings.vfx.eatParticles && nextSnake.segments[0]) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  nextSnake.segments[0].x,
+                  nextSnake.segments[0].y,
+                  14,
+                  Math.random,
+                  '#38BDF8',
+                );
+              }
+            } else if (tickRes.collectedPowerUp === 'speed') {
+              soundManager.playSpeedPickup();
+              if (currentSettings.vfx.eatParticles && nextSnake.segments[0]) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  nextSnake.segments[0].x,
+                  nextSnake.segments[0].y,
+                  14,
+                  Math.random,
+                  '#FACC15',
+                );
+              }
+            }
+
+            if (tickRes.caughtRat) {
+              soundManager.playRatCatch();
+              if (currentSettings.vfx.eatParticles && tickRes.caughtRatPoint) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  tickRes.caughtRatPoint.x,
+                  tickRes.caughtRatPoint.y,
+                  Math.max(
+                    10,
+                    Math.round(22 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+                  ),
+                  Math.random,
+                  '#FFFFFF',
+                );
+              }
+              soundManager.setScoreIntensity(nextSnake.score);
+              setScore(nextSnake.score);
+              const beatBest = nextSnake.score > highScoreRef.current;
+              if (beatBest) {
+                highScoreRef.current = nextSnake.score;
+                setDisplayHighScore(nextSnake.score);
+                if (now - lastLiveFlushMsRef.current >= 5000) {
+                  lastLiveFlushMsRef.current = now;
+                  commitSaveData((prev) => ({
+                    ...prev,
+                    highScore: Math.max(prev.highScore, nextSnake.score),
+                  }));
+                }
+              }
+            }
+
+            if (nextSnake.justAte) {
+              soundManager.playEat();
+              soundManager.setScoreIntensity(nextSnake.score);
+              eatEffectAgeRef.current = 0;
+              if (currentSettings.vfx.eatParticles && nextSnake.lastEatPoint) {
+                const burstCount = Math.max(
+                  6,
+                  Math.round(
+                    16 * (0.4 + currentSettings.vfx.intensity * 0.6),
+                  ),
+                );
+                if (playerAbilities.tripleFruit) {
+                  spawnTripleFruitBurst(
+                    particlePoolRef.current,
+                    nextSnake.lastEatPoint.x,
+                    nextSnake.lastEatPoint.y,
+                    burstCount + 8,
+                    Math.random,
+                    nextSnake.lastEatFoodKind,
+                  );
+                } else {
+                  spawnEatBurst(
+                    particlePoolRef.current,
+                    nextSnake.lastEatPoint.x,
+                    nextSnake.lastEatPoint.y,
+                    burstCount,
+                    Math.random,
+                    undefined,
+                    nextSnake.lastEatFoodKind,
+                    currentSettings.vfx.eatParticleStyle &&
+                      currentSettings.vfx.eatParticleStyle !== 'auto'
+                      ? currentSettings.vfx.eatParticleStyle
+                      : undefined,
+                  );
+                }
+              }
+              setScore(nextSnake.score);
+
+              const beatBest = nextSnake.score > highScoreRef.current;
+              if (beatBest) {
+                highScoreRef.current = nextSnake.score;
+                setDisplayHighScore(nextSnake.score);
+                if (now - lastLiveFlushMsRef.current >= 5000) {
+                  lastLiveFlushMsRef.current = now;
+                  commitSaveData((prev) => ({
+                    ...prev,
+                    highScore: Math.max(prev.highScore, nextSnake.score),
+                  }));
+                }
+              }
+              if (
+                nextSnake.score > 0 &&
+                (nextSnake.score % 5 === 0 || beatBest)
+              ) {
+                soundManager.playAchievement();
+              }
+            }
+
+            if (!nextSnake.alive) {
+              soundManager.playCollision();
+              soundManager.fadeOutMusic();
+              syncPowerUpHud(null);
+              deathAgeRef.current = 0;
+              pendingOutcomeRef.current = 'lost';
+              pendingNextStateRef.current = 'gameover';
+
+              const head = nextSnake.segments[0];
+              if (currentSettings.vfx.collisionImpact && head) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  head.x,
+                  head.y,
+                  Math.max(
+                    8,
+                    Math.round(
+                      22 * (0.4 + currentSettings.vfx.intensity * 0.6),
+                    ),
+                  ),
+                  Math.random,
+                  activeSkin.accentColor,
+                );
+              }
+
+              const isNewRecord = nextSnake.score > runStartHighScoreRef.current;
+              if (
+                nextSnake.score > saveDataRef.current.highScore ||
+                highScoreRef.current > saveDataRef.current.highScore
+              ) {
+                highScoreRef.current = Math.max(
+                  highScoreRef.current,
+                  nextSnake.score,
+                );
+                commitSaveData((prev) => ({
+                  ...prev,
+                  highScore: Math.max(prev.highScore, highScoreRef.current),
+                }));
+              }
+
+              setRunSummary({
+                mode: 'single',
+                score: nextSnake.score,
+                bestScore: highScoreRef.current,
+                isNewRecord,
+                length: nextSnake.segments.length,
+                skinId: activeSkin.id,
+                arenaSnapshot: {
+                  cols: nextSnake.cols,
+                  rows: nextSnake.rows,
+                  snakes: [
+                    {
+                      segments: nextSnake.segments.map((pt) => ({ ...pt })),
+                      direction: nextSnake.direction,
+                      skinId: activeSkin.id,
+                      alive: false,
+                      isPlayer: true,
+                      shieldActive: (nextSnake.shieldRemainingMs ?? 0) > 0,
+                      infiniteShieldActive: Boolean(playerAbilities.infiniteShield),
+                      ratProtectionActive:
+                        (nextSnake.ratProtectionRemainingMs ?? 0) > 0,
+                    },
+                  ],
+                  foods:
+                    nextSnake.foods && nextSnake.foods.length > 0
+                      ? nextSnake.foods.map((f) => ({
+                          x: f.x,
+                          y: f.y,
+                          foodKind: f.foodKind,
+                          color: NATURAL_FOOD_COLOR,
+                          highlightColor: NATURAL_FOOD_HIGHLIGHT,
+                        }))
+                      : [
+                          {
+                            x: nextSnake.food.x,
+                            y: nextSnake.food.y,
+                            foodKind: nextSnake.foodKind,
+                            color: NATURAL_FOOD_COLOR,
+                            highlightColor: NATURAL_FOOD_HIGHLIGHT,
+                          },
+                        ],
+                  powerUps: (nextSnake.powerUps ?? []).map((p) => ({
+                    kind: p.kind,
+                    x: p.x,
+                    y: p.y,
+                  })),
+                  rat: nextSnake.rat
+                    ? {
+                        x: nextSnake.rat.x,
+                        y: nextSnake.rat.y,
+                        direction: nextSnake.rat.direction,
+                      }
+                    : null,
+                },
+              });
+              setGameOverSelectedIndex(0);
+              gameStateRef.current = 'dying';
+              setGameState('dying');
+              break;
+            }
+          }
+
+          if (snakeStateRef.current?.alive) {
+            syncPowerUpHud(snakeStateRef.current);
+            syncAbilityHud(playerAbilities, snakeStateRef.current);
+          }
+          const latestInterval = getEffectiveIntervalMs(
+            getTickIntervalMs(
+              snakeStateRef.current?.score ?? 0,
+              effectiveSpeedPreset,
+            ),
+            snakeStateRef.current,
+          );
+          tickProgress = Math.min(1, tickAccumulatorRef.current / latestInterval);
+        } else if (state === 'paused' && snake) {
+          const intervalMs = getEffectiveIntervalMs(
+            getTickIntervalMs(snake.score, effectiveSpeedPreset),
+            snake,
+          );
+          tickProgress = Math.min(1, tickAccumulatorRef.current / intervalMs);
+          syncPowerUpHud(snake);
+          syncAbilityHud(playerAbilities, snake);
+        }
+      } else {
+        // Bot Match & Level Mode
+        const match = botMatchRef.current;
+        const botBaseIntervalMs = getTickIntervalMs(0, effectiveSpeedPreset);
+
+        if (state === 'playing' && match && match.status === 'playing') {
+          const prevAliveMap = new Map(match.snakes.map((s) => [s.id, s.alive]));
+          const playerScore = match.snakes[0]?.score ?? 0;
+          const playerIntervalMs = getTickIntervalMs(
+            playerScore,
+            effectiveSpeedPreset,
+          );
+          stepParticlePool(particlePoolRef.current, dtSec);
+
+          const result = advanceBotMatch(
+            match,
+            dtMs,
+            playerIntervalMs,
+            botBaseIntervalMs,
+            Math.random,
+            playerAbilities,
+          );
+          let nextMatch = result.state;
+          botMatchRef.current = nextMatch;
+
+          if (result.eternalShieldTriggered) {
+            soundManager.playShieldPickup();
+            const pHead = nextMatch.snakes[0]?.segments[0];
+            if (currentSettings.vfx.eatParticles && pHead) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                pHead.x,
+                pHead.y,
+                18,
+                Math.random,
+                '#38BDF8',
+              );
+            }
+          }
+
+          for (const ev of result.eatEvents) {
+            if (ev.isPlayer) {
+              soundManager.playEat();
+              soundManager.setScoreIntensity(ev.playerScore);
+              setScore(ev.playerScore);
+            }
+            if (currentSettings.vfx.eatParticles) {
+              const burstCount = Math.max(
+                5,
+                Math.round(14 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+              );
+              if (ev.isPlayer && playerAbilities.tripleFruit) {
+                spawnTripleFruitBurst(
+                  particlePoolRef.current,
+                  ev.x,
+                  ev.y,
+                  burstCount + 8,
+                  Math.random,
+                  ev.foodKind,
+                );
+              } else {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  ev.x,
+                  ev.y,
+                  burstCount,
+                  Math.random,
+                  undefined,
+                  ev.foodKind,
+                  currentSettings.vfx.eatParticleStyle &&
+                    currentSettings.vfx.eatParticleStyle !== 'auto'
+                    ? currentSettings.vfx.eatParticleStyle
+                    : undefined,
+                );
+              }
+            }
+          }
+
+          for (const pev of result.powerUpEvents) {
+            if (pev.isPlayer) {
+              if (pev.kind === 'magnet') soundManager.playMagnetPickup();
+              else if (pev.kind === 'speed') soundManager.playSpeedPickup();
+              else soundManager.playShieldPickup();
+            }
+            if (currentSettings.vfx.eatParticles) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                pev.x,
+                pev.y,
+                14,
+                Math.random,
+                pev.kind === 'magnet'
+                  ? '#FB7185'
+                  : pev.kind === 'speed'
+                    ? '#FACC15'
+                    : '#38BDF8',
+              );
+            }
+          }
+
+          for (const rev of result.ratEvents) {
+            if (rev.type === 'spawned') {
+              soundManager.playRatSpawn();
+            } else if (rev.type === 'caught') {
+              if (rev.isPlayer) {
+                soundManager.playRatCatch();
+              }
+              if (currentSettings.vfx.eatParticles) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  rev.x,
+                  rev.y,
+                  Math.max(
+                    10,
+                    Math.round(22 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+                  ),
+                  Math.random,
+                  '#FFFFFF',
+                );
+              }
+            }
+          }
+
+          for (const s of nextMatch.snakes) {
+            const wasAlive = prevAliveMap.get(s.id) ?? false;
+            if (wasAlive && !s.alive && s.isBot) {
+              deadBotFadeRef.current.set(s.id, 0);
+              const bHead = s.segments[0];
+              if (currentSettings.vfx.collisionImpact && bHead) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  bHead.x,
+                  bHead.y,
+                  Math.max(
+                    6,
+                    Math.round(18 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+                  ),
+                  Math.random,
+                  s.highlightColor,
+                );
+              }
+              if (nextMatch.status === 'playing') {
+                soundManager.playCollision();
+              }
+            }
+          }
+
+          if (result.hudChanged) {
+            const latestPlayerScore = nextMatch.snakes[0]?.score ?? 0;
+            if (latestPlayerScore !== playerScore) {
+              soundManager.setScoreIntensity(latestPlayerScore);
+              setScore(latestPlayerScore);
+              if (
+                latestPlayerScore - playerScore >= 2 ||
+                (latestPlayerScore > 0 && latestPlayerScore % 5 === 0)
+              ) {
+                soundManager.playAchievement();
+              }
+            }
+            setBotScores(toBotHudScores(nextMatch));
+          }
+
+          // Track live multiplayer achievement metrics cleanly (throttled to real events/milestones)
+          const prevStats = matchLiveStatsRef.current;
+          const playerFoodsDelta = result.eatEvents
+            .filter((ev) => ev.isPlayer)
+            .reduce((sum, ev) => sum + (ev.foodCountDelta ?? 1), 0);
+          const playerRatsDelta = result.ratEvents.filter(
+            (rev) => rev.type === 'caught' && rev.isPlayer,
+          ).length;
+          const playerKillVictimIds = result.eliminations
+            .filter((ev) => ev.killerId === 'player' && ev.victimIsBot)
+            .map((ev) => ev.victimId);
+          const playerDeathEvent = result.eliminations.find(
+            (ev) => ev.victimId === 'player',
+          );
+          const eliminatedByOpponentId =
+            playerDeathEvent &&
+            !playerDeathEvent.isSelfCollision &&
+            !playerDeathEvent.isHeadToHead
+              ? playerDeathEvent.killerId
+              : null;
+
+          matchRatsCaughtRef.current += playerRatsDelta;
+          matchBotsEliminatedRef.current += playerKillVictimIds.length;
+
+          const nextSegs = Math.max(
+            prevStats.maxSegments,
+            nextMatch.snakes[0]?.segments.length ?? 0,
+          );
+          const nextScore = Math.max(
+            prevStats.score,
+            nextMatch.snakes[0]?.score ?? 0,
+          );
+          const nextFoods = prevStats.foodsEaten + playerFoodsDelta;
+          const nextElims = prevStats.eliminations + playerKillVictimIds.length;
+          const nextSurvivalMs = prevStats.survivalMs + dtMs;
+          matchLiveStatsRef.current = {
+            eliminations: nextElims,
+            foodsEaten: nextFoods,
+            maxSegments: nextSegs,
+            survivalMs: nextSurvivalMs,
+            score: nextScore,
+          };
+
+          const survivalSec = Math.floor(nextSurvivalMs / 1000);
+          const crossedSurvivalMilestone =
+            survivalSec !== matchLastLiveCheckSecRef.current &&
+            (survivalSec === 300 ||
+              survivalSec === 600 ||
+              survivalSec === 900 ||
+              survivalSec === 1200 ||
+              survivalSec === 1500);
+          if (survivalSec !== matchLastLiveCheckSecRef.current) {
+            matchLastLiveCheckSecRef.current = survivalSec;
+          }
+          const crossedSegMilestone =
+            (prevStats.maxSegments < 20 && nextSegs >= 20) ||
+            (prevStats.maxSegments < 50 && nextSegs >= 50) ||
+            (prevStats.maxSegments < 75 && nextSegs >= 75) ||
+            (prevStats.maxSegments < 100 && nextSegs >= 100) ||
+            (prevStats.maxSegments < 125 && nextSegs >= 125) ||
+            (prevStats.maxSegments < 150 && nextSegs >= 150);
+          const crossedScoreMilestone =
+            (prevStats.score < 500 && nextScore >= 500) ||
+            (prevStats.score < 1000 && nextScore >= 1000) ||
+            (prevStats.score < 2500 && nextScore >= 2500) ||
+            (prevStats.score < 5000 && nextScore >= 5000);
+
+          const pendingProgress = pendingMatchProgressRef.current;
+          pendingProgress.foodsDelta += playerFoodsDelta;
+          pendingProgress.ratsCaughtDelta += playerRatsDelta;
+          if (playerKillVictimIds.length > 0) {
+            pendingProgress.killVictimIds.push(...playerKillVictimIds);
+          }
+
+          const shouldCheckLiveMilestones =
+            playerRatsDelta > 0 ||
+            playerKillVictimIds.length > 0 ||
+            eliminatedByOpponentId !== null ||
+            crossedSurvivalMilestone ||
+            crossedSegMilestone ||
+            crossedScoreMilestone ||
+            ((pendingProgress.foodsDelta > 0 ||
+              pendingProgress.ratsCaughtDelta > 0 ||
+              pendingProgress.killVictimIds.length > 0) &&
+              now - lastLiveFlushMsRef.current >= 5000);
+
+          if (shouldCheckLiveMilestones) {
+            const liveRes = applyLiveMatchProgress(saveDataRef.current, {
+              foodsDelta: pendingProgress.foodsDelta,
+              ratsCaughtDelta: pendingProgress.ratsCaughtDelta,
+              playerEliminatedVictimIds: pendingProgress.killVictimIds,
+              eliminatedPlayerByOpponentId: eliminatedByOpponentId,
+              liveMatch: matchLiveStatsRef.current,
+            });
+            pendingMatchProgressRef.current = {
+              foodsDelta: 0,
+              ratsCaughtDelta: 0,
+              killVictimIds: [],
+            };
+            saveDataRef.current = liveRes.save;
+            if (liveRes.newlyUnlockedAchievements.length > 0) {
+              showUnlockedAchievementToasts(liveRes.newlyUnlockedAchievements);
+              commitSaveData(() => liveRes.save);
+              lastLiveFlushMsRef.current = now;
+            } else if (now - lastLiveFlushMsRef.current >= 5000) {
+              commitSaveData(() => liveRes.save);
+              lastLiveFlushMsRef.current = now;
+            }
+          }
+
+          // Evaluate Level Mode objective progress & enforce objective completion
+          if (mode === 'level' && levelCfg && activeLevelNumberRef.current !== null) {
+            const anyBotAliveNow = nextMatch.snakes.slice(1).some((b) => b.alive);
+            const objProg = evaluateLevelObjectiveProgress({
+              levelNumber: activeLevelNumberRef.current,
+              botCount: levelCfg.botCount,
+              botsEliminated: nextMatch.snakes.slice(1).filter((b) => !b.alive).length,
+              foodsEaten: nextMatch.normalFoodsCollected ?? nextFoods,
+              score: nextMatch.snakes[0]?.score ?? 0,
+              maxLength: nextSegs,
+              elapsedMs: nextSurvivalMs,
+              ratsCaught: matchRatsCaughtRef.current,
+              allBotsEliminated: !anyBotAliveNow,
+            });
+            syncLevelObjectiveHud({
+              title: objProg.objective.title,
+              progressLabel: objProg.progressLabel,
+              completed: objProg.completed,
+            });
+            if (
+              objProg.completed &&
+              nextMatch.status === 'playing' &&
+              (nextMatch.snakes[0]?.alive ?? false)
+            ) {
+              nextMatch = {
+                ...nextMatch,
+                status: 'player_won',
+              };
+              botMatchRef.current = nextMatch;
+            }
+          }
+
+          if (nextMatch.status !== 'playing') {
+            const won = nextMatch.status === 'player_won';
+            const playerFinalScore = nextMatch.snakes[0]?.score ?? 0;
+            const currentLvlNum =
+              mode === 'level' ? activeLevelNumberRef.current : null;
+
+            syncPowerUpHud(null);
+            syncAbilityHud(null, null);
+            pendingOutcomeRef.current = won ? 'won' : 'lost';
+            pendingNextStateRef.current =
+              mode === 'level' && won ? 'levelvictory' : 'gameover';
+            deathAgeRef.current = 0;
+            soundManager.fadeOutMusic();
+
+            if (won) {
+              soundManager.playVictory();
+            } else {
+              soundManager.playCollision();
+              const pHead = nextMatch.snakes[0]?.segments[0];
+              if (currentSettings.vfx.collisionImpact && pHead) {
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  pHead.x,
+                  pHead.y,
+                  Math.max(
+                    8,
+                    Math.round(22 * (0.4 + currentSettings.vfx.intensity * 0.6)),
+                  ),
+                  Math.random,
+                  activeSkin.accentColor,
+                );
+              }
+            }
+
+            // Flush any buffered live match stats right before recording final match outcome
+            const remainingPending = pendingMatchProgressRef.current;
+            if (
+              remainingPending.foodsDelta > 0 ||
+              remainingPending.ratsCaughtDelta > 0 ||
+              remainingPending.killVictimIds.length > 0
+            ) {
+              const liveFlushRes = applyLiveMatchProgress(saveDataRef.current, {
+                foodsDelta: remainingPending.foodsDelta,
+                ratsCaughtDelta: remainingPending.ratsCaughtDelta,
+                playerEliminatedVictimIds: remainingPending.killVictimIds,
+                eliminatedPlayerByOpponentId: null,
+                liveMatch: matchLiveStatsRef.current,
+              });
+              pendingMatchProgressRef.current = {
+                foodsDelta: 0,
+                ratsCaughtDelta: 0,
+                killVictimIds: [],
+              };
+              saveDataRef.current = liveFlushRes.save;
+              if (liveFlushRes.newlyUnlockedAchievements.length > 0) {
+                showUnlockedAchievementToasts(
+                  liveFlushRes.newlyUnlockedAchievements,
+                );
+              }
+            }
+
+            // Record eligible multiplayer / level outcome via centralized economy engine
+            const outcomeResult = recordMatchOutcome(saveDataRef.current, {
+              won,
+              eligible: true,
+              botCount: nextMatch.botCount,
+              score: playerFinalScore,
+              playerHadZeroCollisions: won && Boolean(nextMatch.snakes[0]?.alive),
+              levelNumber: currentLvlNum ?? undefined,
+              matchDurationMs: matchLiveStatsRef.current.survivalMs,
+              liveMatch: { ...matchLiveStatsRef.current },
+              botDifficulty: mode === 'level' ? levelCfg?.botDifficulty : 'easy',
+              botSpeed: nextMatch.botSpeed,
+              ratsCaughtDelta: 0,
+            });
+            commitSaveData(() => outcomeResult.save);
+            if (outcomeResult.newlyUnlockedAchievements.length > 0) {
+              showUnlockedAchievementToasts(
+                outcomeResult.newlyUnlockedAchievements,
+              );
+            }
+
+            const sortedStandings = [...nextMatch.snakes]
+              .sort((a, b) => {
+                if (a.alive !== b.alive) return a.alive ? -1 : 1;
+                return b.score - a.score;
+              })
+              .map((s) => ({
+                id: s.id,
+                name: s.name,
+                color: s.color,
+                skinId: s.skinId,
+                score: s.score,
+                alive: s.alive,
+                isBot: s.isBot,
+              }));
+
+            const levelBestScore =
+              currentLvlNum !== null
+                ? (outcomeResult.save.levels[currentLvlNum]?.bestScore ??
+                  playerFinalScore)
+                : outcomeResult.save.highScore;
+
+            setRunSummary({
+              mode,
+              levelNumber: currentLvlNum ?? undefined,
+              score: playerFinalScore,
+              bestScore: levelBestScore,
+              isNewRecord: false,
+              length: nextMatch.snakes[0]?.segments.length ?? 0,
+              skinId: activeSkin.id,
+              outcome: won ? 'won' : 'lost',
+              levelRewardResult: outcomeResult.levelRewardResult,
+              arenaSnapshot: {
+                cols: nextMatch.cols,
+                rows: nextMatch.rows,
+                snakes: nextMatch.snakes
+                  .filter(
+                    (s) =>
+                      !s.isBot ||
+                      s.alive ||
+                      deadBotFadeRef.current.has(s.id),
+                  )
+                  .map((s) => ({
+                    segments: s.segments.map((pt) => ({ ...pt })),
+                    direction: s.direction,
+                    skinId: s.skinId,
+                    alive: s.alive,
+                    isPlayer: !s.isBot,
+                    shieldActive: (s.shieldRemainingMs ?? 0) > 0,
+                    infiniteShieldActive:
+                      !s.isBot && Boolean(playerAbilities.infiniteShield),
+                    ratProtectionActive: (s.ratProtectionRemainingMs ?? 0) > 0,
+                  })),
+                foods: nextMatch.foods.map((f) => ({
+                  x: f.x,
+                  y: f.y,
+                  foodKind: f.foodKind,
+                  color: f.color,
+                  highlightColor: f.highlightColor,
+                })),
+                powerUps: (nextMatch.powerUps ?? []).map((p) => ({
+                  kind: p.kind,
+                  x: p.x,
+                  y: p.y,
+                })),
+                rat: nextMatch.rat
+                  ? {
+                      x: nextMatch.rat.x,
+                      y: nextMatch.rat.y,
+                      direction: nextMatch.rat.direction,
+                    }
+                  : null,
+              },
+              standings: sortedStandings,
+            });
+            setGameOverSelectedIndex(0);
+            setLevelVictoryFocusIndex(0);
+            gameStateRef.current = 'dying';
+            setGameState('dying');
+          } else {
+            syncPowerUpHud(nextMatch.snakes[0]);
+            syncAbilityHud(playerAbilities, nextMatch.snakes[0]);
+          }
+
+          const latestPlayerInterval = getEffectiveIntervalMs(
+            getTickIntervalMs(
+              nextMatch.snakes[0]?.score ?? 0,
+              effectiveSpeedPreset,
+            ),
+            nextMatch.snakes[0],
+          );
+          const aliveBot = nextMatch.snakes.slice(1).find((b) => b.alive);
+          const latestBotInterval = getEffectiveIntervalMs(
+            getBotTickIntervalMs(botBaseIntervalMs, nextMatch.botSpeed),
+            aliveBot,
+          );
+          const playerAcc = nextMatch.snakes[0]?.moveAccumulatorMs ?? 0;
+          const botAcc = aliveBot?.moveAccumulatorMs ?? 0;
+          tickProgress = Math.min(1, playerAcc / latestPlayerInterval);
+          botTickProgress = Math.min(1, botAcc / latestBotInterval);
+        } else if (state === 'paused' && match) {
+          const playerIntervalMs = getEffectiveIntervalMs(
+            getTickIntervalMs(
+              match.snakes[0]?.score ?? 0,
+              effectiveSpeedPreset,
+            ),
+            match.snakes[0],
+          );
+          const aliveBot = match.snakes.slice(1).find((b) => b.alive);
+          const botIntervalMs = getEffectiveIntervalMs(
+            getBotTickIntervalMs(botBaseIntervalMs, match.botSpeed),
+            aliveBot,
+          );
+          const playerAcc = match.snakes[0]?.moveAccumulatorMs ?? 0;
+          const botAcc = aliveBot?.moveAccumulatorMs ?? 0;
+          tickProgress = Math.min(1, playerAcc / playerIntervalMs);
+          botTickProgress = Math.min(1, botAcc / botIntervalMs);
+          syncPowerUpHud(match.snakes[0]);
+          syncAbilityHud(playerAbilities, match.snakes[0]);
+        }
+      }
+
+      // 3. Render Canvas
+      const activeBackgroundId =
+        state === 'customizations' &&
+        customizationCategoryRef.current === 'backgrounds'
+          ? (BACKGROUND_THEMES[bgCarouselIndexRef.current]?.id ??
+            currentSettings.selectedBackgroundId)
+          : levelCfg
+            ? levelCfg.backgroundId
+            : currentSettings.selectedBackgroundId;
+
+      const isFrozenOverlay =
+        (state === 'paused' ||
+          state === 'gameover' ||
+          state === 'levelvictory') &&
+        bgOpacityRef.current <= 0.01 &&
+        activeBackgroundId !== 'aurora' &&
+        activeBackgroundId !== 'ocean-depth';
+      const frozenKey = isFrozenOverlay
+        ? `${state}:${mode}:${width}x${height}:${effectiveSkinId}:${activeBackgroundId}:${snakeStateRef.current?.score ?? botMatchRef.current?.snakes[0]?.score ?? 0}`
+        : '';
+
+      const isModalOverlayState =
+        state === 'wallet' ||
+        state === 'levels' ||
+        state === 'levelconfig' ||
+        state === 'rewards' ||
+        state === 'shop' ||
+        state === 'profile' ||
+        state === 'settings' ||
+        state === 'botsetup' ||
+        state === 'room' ||
+        state === 'skins' ||
+        state === 'multiplayer' ||
+        (state === 'customizations' && !liveBgPeekRef.current);
+
+      const modalRedrawKey = `${state}:${width}x${height}:${activeBackgroundId}`;
+      const shouldSkipModalRepaint =
+        isModalOverlayState &&
+        lastFrozenDrawKeyRef.current === modalRedrawKey &&
+        now - lastModalCanvasDrawMs < 120;
+
+      if (isFrozenOverlay && lastFrozenDrawKeyRef.current === frozenKey) {
+        return;
+      }
+      if (shouldSkipModalRepaint) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
+      lastFrozenDrawKeyRef.current = isModalOverlayState ? modalRedrawKey : frozenKey;
+      if (isModalOverlayState) {
+        lastModalCanvasDrawMs = now;
+      }
+
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const dpr = canvas.width / width;
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          const isGameActive =
+            state === 'playing' ||
+            state === 'paused' ||
+            state === 'dying' ||
+            state === 'gameover' ||
+            state === 'levelvictory';
+          drawBackgroundTheme(
+            ctx,
+            width,
+            height,
+            gridRef.current,
+            isGameActive,
+            activeBackgroundId,
+            now / 1000,
+          );
+
+          if (bgOpacityRef.current > 0.01) {
+            drawBackgroundSnakes(
+              ctx,
+              bgSnakesRef.current,
+              width,
+              height,
+              bgOpacityRef.current,
+            );
+          }
+
+          if (isGameActive) {
+            if (mode === 'single' && snakeStateRef.current) {
+              drawPlayableGame(
+                ctx,
+                snakeStateRef.current,
+                gridRef.current,
+                tickProgress,
+                now / 1000,
+                eatEffectAgeRef.current,
+                particlePoolRef.current,
+                activeSkin,
+                deathAgeRef.current,
+                currentSettings.vfx,
+                Boolean(playerAbilities.eternalShield),
+                Boolean(playerAbilities.infiniteShield),
+                Boolean(playerAbilities.infiniteMagnet),
+              );
+            } else if (
+              (mode === 'bots' || mode === 'level') &&
+              botMatchRef.current
+            ) {
+              drawBotMatch(
+                ctx,
+                botMatchRef.current,
+                gridRef.current,
+                tickProgress,
+                now / 1000,
+                particlePoolRef.current,
+                botTickProgress,
+                deathAgeRef.current,
+                deadBotFadeRef.current,
+                currentSettings.vfx,
+                Boolean(playerAbilities.eternalShield),
+                Boolean(playerAbilities.infiniteShield),
+                Boolean(playerAbilities.infiniteMagnet),
+              );
+            }
+          }
+
+          ctx.restore();
+        }
+      }
+
+      rafId = requestAnimationFrame(frame);
+    };
+
+    const scheduleNext = () => {
+      if (!rafId) {
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(frame);
+      }
+    };
+    ensureRafRef.current = scheduleNext;
+    scheduleNext();
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ensureRafRef.current = () => {};
+    };
+  }, [commitSaveData, showUnlockedAchievementToasts, syncAbilityHud, syncLevelObjectiveHud, syncPowerUpHud]);
+
+  // Unified Keyboard Input Handling (strictly isolated per GameState)
+  useEffect(() => {
+    const mapKeyToDirection = (code: string, key: string): Direction | null => {
+      const k = key.toLowerCase();
+      if (code === 'ArrowUp' || k === 'w') return 'UP';
+      if (code === 'ArrowDown' || k === 's') return 'DOWN';
+      if (code === 'ArrowLeft' || k === 'a') return 'LEFT';
+      if (code === 'ArrowRight' || k === 'd') return 'RIGHT';
+      return null;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Name Prompt Modal intercepts cleanly when open
+      if (pendingLaunchRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          pendingLaunchRef.current = null;
+          setPendingLaunch(null);
+        }
+        return;
+      }
+
+      const state = gameStateRef.current;
+
+      // Do not hijack text typing inside text inputs (Room input, Profile name input),
+      // except allow Escape to blur or back out and ArrowUp/ArrowDown to step cleanly.
+      const isTextInput =
+        (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
+        e.target instanceof HTMLTextAreaElement;
+
+      if (isTextInput) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          (e.target as HTMLElement).blur();
+          if (state === 'profile') {
+            soundManager.playMenuSelect();
+            setGameState('title');
+          }
+          return;
+        }
+        if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+          e.preventDefault();
+          (e.target as HTMLElement).blur();
+        } else {
+          return;
+        }
+      }
+
+      if (
+        e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
+
+      if (e.code === 'Enter' && state !== 'playing') {
+        e.preventDefault();
+      }
+
+      if (e.code === 'Space') {
+        if (e.repeat) return;
+        if (state === 'playing' || state === 'paused') {
+          togglePause();
+          return;
+        }
+        if (state === 'wallet') {
+          e.preventDefault();
+        } else {
+          return;
+        }
+      }
+
+      if (state === 'dying') {
+        return;
+      }
+
+      // Gameplay Controls
+      if (state === 'playing') {
+        if (e.code === 'Escape' || e.key.toLowerCase() === 'p') {
+          if (!e.repeat) pauseGame();
+          return;
+        }
+        if (e.repeat) return;
+        const dir = mapKeyToDirection(e.code, e.key);
+        if (dir) {
+          const nowMs = performance.now();
+          if (gameModeRef.current === 'single' && snakeStateRef.current) {
+            const prevQueueLen = snakeStateRef.current.directionQueue.length;
+            const next = enqueueDirection(snakeStateRef.current, dir);
+            if (next !== snakeStateRef.current) {
+              snakeStateRef.current = next;
+              const intervalMs = getEffectiveIntervalMs(
+                getTickIntervalMs(next.score, settingsRef.current.speedPreset),
+                next,
+              );
+              if (
+                prevQueueLen === 0 &&
+                nowMs - lastFastTurnAtRef.current >= intervalMs * 0.85
+              ) {
+                tickAccumulatorRef.current =
+                  tickAccumulatorRef.current >= intervalMs * 0.38
+                    ? Math.max(tickAccumulatorRef.current, intervalMs)
+                    : Math.max(tickAccumulatorRef.current, intervalMs * 0.65);
+                lastFastTurnAtRef.current = nowMs;
+              }
+              soundManager.playTurn();
+            }
+          } else if (
+            (gameModeRef.current === 'bots' || gameModeRef.current === 'level') &&
+            botMatchRef.current
+          ) {
+            const prevPlayer = botMatchRef.current.snakes[0];
+            const prevQueueLen = prevPlayer?.directionQueue.length ?? 0;
+            const next = enqueuePlayerBotMatchDirection(
+              botMatchRef.current,
+              dir,
+            );
+            if (next !== botMatchRef.current) {
+              const lvlCfg =
+                gameModeRef.current === 'level'
+                  ? activeLevelConfigRef.current
+                  : null;
+              const effectivePreset = lvlCfg
+                ? levelSpeedToPresets(lvlCfg.gameSpeed).speedPreset
+                : settingsRef.current.speedPreset;
+              const nextPlayer = next.snakes[0];
+              if (
+                nextPlayer &&
+                prevQueueLen === 0
+              ) {
+                const intervalMs = getEffectiveIntervalMs(
+                  getTickIntervalMs(nextPlayer.score, effectivePreset),
+                  nextPlayer,
+                );
+                if (nowMs - lastFastTurnAtRef.current >= intervalMs * 0.85) {
+                  nextPlayer.moveAccumulatorMs =
+                    nextPlayer.moveAccumulatorMs >= intervalMs * 0.38
+                      ? Math.max(nextPlayer.moveAccumulatorMs, intervalMs)
+                      : Math.max(nextPlayer.moveAccumulatorMs, intervalMs * 0.65);
+                  lastFastTurnAtRef.current = nowMs;
+                }
+              }
+              botMatchRef.current = next;
+              soundManager.playTurn();
+            }
+          }
+        }
+        return;
+      }
+
+      // Paused Menu Controls
+      if (state === 'paused') {
+        if (e.repeat) return;
+        if (e.code === 'Escape' || e.key.toLowerCase() === 'p') {
+          resumeGame();
+          return;
+        }
+        const k = e.key.toLowerCase();
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (pauseSelectedRef.current + 2) % 3;
+          pauseSelectedRef.current = next;
+          setPauseSelectedIndex(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (pauseSelectedRef.current + 1) % 3;
+          pauseSelectedRef.current = next;
+          setPauseSelectedIndex(next);
+        } else if (e.code === 'Enter') {
+          const idx = pauseSelectedRef.current;
+          if (idx === 0) resumeGame();
+          else if (idx === 1) restartActiveMode();
+          else if (gameModeRef.current === 'level') goToLevelSelect();
+          else goToMainMenu();
+        }
+        return;
+      }
+
+      // Game Over Controls
+      if (state === 'gameover') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        if (
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowDown' ||
+          k === 's' ||
+          e.code === 'ArrowLeft' ||
+          k === 'a' ||
+          e.code === 'ArrowRight' ||
+          k === 'd'
+        ) {
+          soundManager.playMenuMove();
+          const next = gameOverSelectedRef.current === 0 ? 1 : 0;
+          gameOverSelectedRef.current = next;
+          setGameOverSelectedIndex(next);
+        } else if (e.code === 'Enter') {
+          if (gameOverSelectedRef.current === 0) {
+            restartActiveMode();
+          } else if (gameModeRef.current === 'level') {
+            goToLevelSelect();
+          } else {
+            goToMainMenu();
+          }
+        } else if (e.code === 'Escape') {
+          if (gameModeRef.current === 'level') {
+            goToLevelSelect();
+          } else {
+            goToMainMenu();
+          }
+        }
+        return;
+      }
+
+      // Level Victory Controls
+      if (state === 'levelvictory') {
+        if (e.repeat) return;
+        const lvl = activeLevelNumberRef.current ?? 1;
+        const hasNext = lvl < TOTAL_LEVELS;
+        const maxButtons = hasNext ? 3 : 2;
+        const k = e.key.toLowerCase();
+
+        if (e.code === 'Escape') {
+          goToLevelSelect();
+          return;
+        }
+        if (
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowLeft' ||
+          k === 'a'
+        ) {
+          soundManager.playMenuMove();
+          const next =
+            (levelVictoryFocusIndexRef.current - 1 + maxButtons) % maxButtons;
+          levelVictoryFocusIndexRef.current = next;
+          setLevelVictoryFocusIndex(next);
+        } else if (
+          e.code === 'ArrowDown' ||
+          k === 's' ||
+          e.code === 'ArrowRight' ||
+          k === 'd'
+        ) {
+          soundManager.playMenuMove();
+          const next = (levelVictoryFocusIndexRef.current + 1) % maxButtons;
+          levelVictoryFocusIndexRef.current = next;
+          setLevelVictoryFocusIndex(next);
+        } else if (e.code === 'Enter') {
+          const idx = levelVictoryFocusIndexRef.current;
+          if (hasNext) {
+            if (idx === 0) {
+              const nextLvl = Math.min(TOTAL_LEVELS, lvl + 1);
+              setActiveConfigLevelNumber(nextLvl);
+              requestStartLevel(nextLvl);
+            } else if (idx === 1) {
+              requestStartLevel(lvl);
+            } else {
+              goToLevelSelect();
+            }
+          } else {
+            if (idx === 0) requestStartLevel(lvl);
+            else goToLevelSelect();
+          }
+        }
+        return;
+      }
+
+      // Main Menu Controls
+      if (state === 'title') {
+        if (e.repeat) return;
+        if (e.code === 'Escape') return;
+        const k = e.key.toLowerCase();
+        const count = MAIN_MENU_OPTIONS.length;
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (menuSelectedRef.current - 1 + count) % count;
+          menuSelectedRef.current = next;
+          setMenuSelectedIndex(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (menuSelectedRef.current + 1) % count;
+          menuSelectedRef.current = next;
+          setMenuSelectedIndex(next);
+        } else if (e.code === 'Enter') {
+          const option = MAIN_MENU_OPTIONS[menuSelectedRef.current];
+          if (option) activateMainMenuOption(option.id);
+        }
+        return;
+      }
+
+      // Wallet Controls (5 separate tabs + full keyboard navigation)
+      if (state === 'wallet') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        const isLeft = e.code === 'ArrowLeft' || k === 'a';
+        const isRight = e.code === 'ArrowRight' || k === 'd';
+        const isUp = e.code === 'ArrowUp' || k === 'w';
+        const isDown = e.code === 'ArrowDown' || k === 's';
+        const isEnter = e.code === 'Enter';
+        const isSpace = e.code === 'Space';
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          soundManager.stopPreviewTrack();
+          soundManager.stopSfxPreview();
+          setPreviewingTrackId(null);
+          setGameState('title');
+          return;
+        }
+
+        const section = walletSectionRef.current;
+        const zone = walletFocusZoneRef.current;
+
+        if (zone === 'tabs') {
+          if (isLeft) {
+            soundManager.playMenuMove();
+            const nextSec = stepWalletTab(section, -1);
+            walletSectionRef.current = nextSec;
+            setWalletSection(nextSec);
+          } else if (isRight) {
+            soundManager.playMenuMove();
+            const nextSec = stepWalletTab(section, 1);
+            walletSectionRef.current = nextSec;
+            setWalletSection(nextSec);
+          } else if (isDown || isEnter) {
+            soundManager.playMenuMove();
+            walletFocusZoneRef.current = 'content';
+            setWalletFocusZone('content');
+          }
+          return;
+        }
+
+        if (zone === 'footer') {
+          if (isUp) {
+            soundManager.playMenuMove();
+            walletFocusZoneRef.current = 'content';
+            setWalletFocusZone('content');
+          } else if (
+            (isLeft || isRight) &&
+            (section === 'skins' || section === 'backgrounds')
+          ) {
+            soundManager.playMenuMove();
+            const nextCol: 0 | 1 = walletFooterColRef.current === 0 ? 1 : 0;
+            walletFooterColRef.current = nextCol;
+            setWalletFooterCol(nextCol);
+          } else if (isEnter || isSpace) {
+            if (
+              (section === 'skins' || section === 'backgrounds') &&
+              walletFooterColRef.current === 0
+            ) {
+              if (section === 'skins') {
+                const catalog = getWalletSkinsCatalog(saveDataRef.current);
+                const item = catalog[walletSkinIndexRef.current];
+                if (item) handleSelectOrPurchaseCosmetic('skins', item.id);
+              } else {
+                const catalog = getWalletBackgroundsCatalog(saveDataRef.current);
+                const item = catalog[walletBgIndexRef.current];
+                if (item) handleSelectOrPurchaseCosmetic('backgrounds', item.id);
+              }
+            } else {
+              soundManager.playMenuSelect();
+              soundManager.stopPreviewTrack();
+              soundManager.stopSfxPreview();
+              setPreviewingTrackId(null);
+              setGameState('title');
+            }
+          }
+          return;
+        }
+
+        // Content zone navigation tailored to the active section
+        if (section === 'skins') {
+          const catalog = getWalletSkinsCatalog(saveDataRef.current);
+          if (isLeft || isRight || isUp || isDown) {
+            soundManager.playMenuMove();
+            const dir = isLeft ? 'left' : isRight ? 'right' : isUp ? 'up' : 'down';
+            const stepped = stepWalletGridPosition(
+              walletSkinIndexRef.current,
+              catalog.length,
+              walletGridColsRef.current,
+              dir,
+            );
+            walletSkinIndexRef.current = stepped.index;
+            setWalletSkinIndex(stepped.index);
+            if (stepped.zone !== 'content') {
+              walletFocusZoneRef.current = stepped.zone;
+              setWalletFocusZone(stepped.zone);
+            }
+          } else if (isSpace) {
+            soundManager.playMenuMove();
+            setWalletPreviewPulseKey((p) => p + 1);
+          } else if (isEnter) {
+            const entry = catalog[walletSkinIndexRef.current];
+            if (entry) handleSelectOrPurchaseCosmetic('skins', entry.id);
+          }
+          return;
+        }
+
+        if (section === 'backgrounds') {
+          const catalog = getWalletBackgroundsCatalog(saveDataRef.current);
+          if (isLeft || isRight || isUp || isDown) {
+            soundManager.playMenuMove();
+            const dir = isLeft ? 'left' : isRight ? 'right' : isUp ? 'up' : 'down';
+            const stepped = stepWalletGridPosition(
+              walletBgIndexRef.current,
+              catalog.length,
+              walletGridColsRef.current,
+              dir,
+            );
+            walletBgIndexRef.current = stepped.index;
+            setWalletBgIndex(stepped.index);
+            if (stepped.zone !== 'content') {
+              walletFocusZoneRef.current = stepped.zone;
+              setWalletFocusZone(stepped.zone);
+            }
+          } else if (isSpace) {
+            soundManager.playMenuMove();
+            setWalletPreviewPulseKey((p) => p + 1);
+          } else if (isEnter) {
+            const entry = catalog[walletBgIndexRef.current];
+            if (entry) handleSelectOrPurchaseCosmetic('backgrounds', entry.id);
+          }
+          return;
+        }
+
+        if (section === 'effects') {
+          const row = walletEffectRowRef.current;
+          const desc = getWalletEffectsRowDescriptor(row);
+          if (isUp || isDown) {
+            soundManager.playMenuMove();
+            const stepped = stepWalletVerticalList(
+              row,
+              WALLET_EFFECTS_TOTAL_ROWS,
+              isUp ? 'up' : 'down',
+            );
+            walletEffectRowRef.current = stepped.row;
+            setWalletEffectRow(stepped.row);
+            if (stepped.zone !== 'content') {
+              walletFocusZoneRef.current = stepped.zone;
+              setWalletFocusZone(stepped.zone);
+            }
+            return;
+          }
+          if (!desc) return;
+
+          if (isLeft || isRight) {
+            const delta = isRight ? 1 : -1;
+            soundManager.playMenuMove();
+            if (desc.kind === 'vfx-intensity') {
+              handleUpdateSettings({
+                vfx: {
+                  ...settingsRef.current.vfx,
+                  intensity: adjustClampedPercent01(
+                    settingsRef.current.vfx.intensity,
+                    delta * 0.05,
+                  ),
+                },
+              });
+            } else if (desc.kind === 'particle-style') {
+              const nextStyle = cycleParticleStyleSetting(
+                settingsRef.current.vfx.eatParticleStyle,
+                delta,
+              );
+              handleUpdateSettings({
+                vfx: {
+                  ...settingsRef.current.vfx,
+                  eatParticleStyle: nextStyle,
+                },
+              });
+              setWalletPreviewPulseKey((p) => p + 1);
+            } else if (desc.kind === 'sfx-volume') {
+              handleUpdateSettings({
+                sfxVolume: adjustClampedPercent01(
+                  settingsRef.current.sfxVolume,
+                  delta * 0.05,
+                ),
+              });
+            } else if (desc.kind === 'vfx-toggle') {
+              handleUpdateSettings({
+                vfx: {
+                  ...settingsRef.current.vfx,
+                  [desc.key]: !settingsRef.current.vfx[desc.key],
+                },
+              });
+            } else if (desc.kind === 'sfx-master') {
+              handleUpdateSettings({
+                soundEnabled: !settingsRef.current.soundEnabled,
+              });
+            } else if (
+              desc.kind === 'sfx-event' ||
+              desc.kind === 'sound-effect'
+            ) {
+              const nextCol: 0 | 1 = walletEffectColRef.current === 0 ? 1 : 0;
+              walletEffectColRef.current = nextCol;
+              setWalletEffectCol(nextCol);
+            }
+            return;
+          }
+
+          if (isSpace) {
+            if (
+              desc.kind === 'vfx-intensity' ||
+              desc.kind === 'particle-style' ||
+              desc.kind === 'vfx-toggle'
+            ) {
+              soundManager.playMenuMove();
+              setWalletPreviewPulseKey((p) => p + 1);
+            } else if (desc.kind === 'sfx-master') {
+              soundManager.playMenuSelect(true);
+            } else if (desc.kind === 'sfx-volume') {
+              soundManager.playEat(true);
+            } else if (desc.kind === 'sound-pack') {
+              const packSfxMap: Record<SoundPackId, SoundEffectId> = {
+                'standard-arcade': 'classic-eat',
+                'futuristic-synth': 'digital-blip',
+                'tactile-bounce': 'soft-bubble',
+                'impact-retro': 'retro-arcade',
+              };
+              soundManager.previewSoundEffect(packSfxMap[desc.packId] ?? 'classic-eat');
+            } else if (desc.kind === 'sfx-event') {
+              handlePreviewSfx(desc.key);
+            } else if (desc.kind === 'sound-effect') {
+              soundManager.previewSoundEffect(desc.effectId);
+            }
+            return;
+          }
+
+          if (isEnter) {
+            if (desc.kind === 'particle-style') {
+              const nextStyle = cycleParticleStyleSetting(
+                settingsRef.current.vfx.eatParticleStyle,
+                1,
+              );
+              soundManager.playMenuSelect();
+              handleUpdateSettings({
+                vfx: {
+                  ...settingsRef.current.vfx,
+                  eatParticleStyle: nextStyle,
+                },
+              });
+              setWalletPreviewPulseKey((p) => p + 1);
+            } else if (desc.kind === 'vfx-toggle') {
+              soundManager.playMenuSelect();
+              handleUpdateSettings({
+                vfx: {
+                  ...settingsRef.current.vfx,
+                  [desc.key]: !settingsRef.current.vfx[desc.key],
+                },
+              });
+            } else if (desc.kind === 'sfx-master') {
+              soundManager.playMenuSelect();
+              handleUpdateSettings({
+                soundEnabled: !settingsRef.current.soundEnabled,
+              });
+            } else if (desc.kind === 'sound-pack') {
+              handleSelectOrPurchaseCosmetic('sound-packs', desc.packId);
+            } else if (desc.kind === 'sfx-event') {
+              if (walletEffectColRef.current === 0) {
+                handlePreviewSfx(desc.key);
+              } else {
+                soundManager.playMenuSelect();
+                handleUpdateSettings({
+                  sfxToggles: {
+                    ...settingsRef.current.sfxToggles,
+                    [desc.key]: !settingsRef.current.sfxToggles[desc.key],
+                  },
+                });
+              }
+            } else if (desc.kind === 'sound-effect') {
+              if (walletEffectColRef.current === 0) {
+                soundManager.previewSoundEffect(desc.effectId);
+              } else {
+                handleUpdateSettings({ selectedSoundEffectId: desc.effectId });
+                soundManager.previewSoundEffect(desc.effectId);
+              }
+            }
+          }
+          return;
+        }
+
+        if (section === 'musics') {
+          const catalog = getWalletMusicCatalog(saveDataRef.current);
+          const row = walletMusicRowRef.current;
+          if (isUp || isDown) {
+            soundManager.playMenuMove();
+            const stepped = stepWalletVerticalList(
+              row,
+              WALLET_MUSIC_TOTAL_ROWS,
+              isUp ? 'up' : 'down',
+            );
+            walletMusicRowRef.current = stepped.row;
+            setWalletMusicRow(stepped.row);
+            if (stepped.zone !== 'content') {
+              walletFocusZoneRef.current = stepped.zone;
+              setWalletFocusZone(stepped.zone);
+            }
+            return;
+          }
+
+          if (isLeft || isRight) {
+            const delta = isRight ? 1 : -1;
+            soundManager.playMenuMove();
+            if (row === WALLET_MUSIC_VOLUME_ROW) {
+              handleUpdateSettings({
+                musicVolume: adjustClampedPercent01(
+                  settingsRef.current.musicVolume,
+                  delta * 0.05,
+                ),
+              });
+            } else if (row === WALLET_MUSIC_MASTER_ROW) {
+              handleUpdateSettings({
+                musicEnabled: !settingsRef.current.musicEnabled,
+              });
+            } else {
+              const nextCol: 0 | 1 = walletMusicColRef.current === 0 ? 1 : 0;
+              walletMusicColRef.current = nextCol;
+              setWalletMusicCol(nextCol);
+            }
+            return;
+          }
+
+          if (row === WALLET_MUSIC_MASTER_ROW && (isEnter || isSpace)) {
+            soundManager.playMenuSelect();
+            handleUpdateSettings({
+              musicEnabled: !settingsRef.current.musicEnabled,
+            });
+            return;
+          }
+
+          const entry = catalog[row - WALLET_MUSIC_TRACKS_START_ROW];
+          if (entry) {
+            if (isSpace) {
+              handleToggleTrackPreview(entry.id);
+            } else if (isEnter) {
+              if (walletMusicColRef.current === 0) {
+                handleToggleTrackPreview(entry.id);
+              } else {
+                handleSelectOrPurchaseCosmetic('music', entry.id);
+              }
+            }
+          }
+          return;
+        }
+
+        if (section === 'money') {
+          const secIdx = walletMoneySectionRef.current;
+          if (isUp) {
+            soundManager.playMenuMove();
+            if (secIdx <= 0) {
+              walletFocusZoneRef.current = 'tabs';
+              setWalletFocusZone('tabs');
+            } else {
+              const next = secIdx - 1;
+              walletMoneySectionRef.current = next;
+              setWalletMoneySection(next);
+            }
+          } else if (isDown) {
+            soundManager.playMenuMove();
+            if (secIdx >= WALLET_MONEY_SECTION_COUNT - 1) {
+              walletFocusZoneRef.current = 'footer';
+              setWalletFocusZone('footer');
+            } else {
+              const next = secIdx + 1;
+              walletMoneySectionRef.current = next;
+              setWalletMoneySection(next);
+            }
+          } else if (isLeft) {
+            soundManager.playMenuMove();
+            const next = Math.max(0, secIdx - 1);
+            walletMoneySectionRef.current = next;
+            setWalletMoneySection(next);
+          } else if (isRight) {
+            soundManager.playMenuMove();
+            const next = Math.min(WALLET_MONEY_SECTION_COUNT - 1, secIdx + 1);
+            walletMoneySectionRef.current = next;
+            setWalletMoneySection(next);
+          } else if (isEnter || isSpace) {
+            soundManager.playMenuSelect();
+          }
+        }
+        return;
+      }
+
+      // Rewards Hub Controls (dedicated subviews: hub | daily | achievements | spin | mystery)
+      if (state === 'rewards') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        const sub = rewardsSubViewRef.current;
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          if (sub !== 'hub') {
+            const returnRow =
+              sub === 'daily'
+                ? 0
+                : sub === 'achievements'
+                  ? 1
+                  : sub === 'spin'
+                    ? 2
+                    : 3;
+            rewardsSubViewRef.current = 'hub';
+            setRewardsSubView('hub');
+            rewardsFocusRowRef.current = returnRow;
+            setRewardsFocusRow(returnRow);
+          } else {
+            setGameState('title');
+          }
+          return;
+        }
+
+        const unopenedBoxes = (saveDataRef.current.mysteryBoxes ?? []).filter(
+          (b) => !b.opened,
+        );
+        const totalRows =
+          sub === 'hub'
+            ? 5
+            : sub === 'daily' || sub === 'spin'
+              ? 2
+              : sub === 'mystery'
+                ? unopenedBoxes.length + 1
+                : 1 + ACHIEVEMENTS_CATALOG.length;
+
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (rewardsFocusRowRef.current - 1 + totalRows) % totalRows;
+          rewardsFocusRowRef.current = next;
+          setRewardsFocusRow(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (rewardsFocusRowRef.current + 1) % totalRows;
+          rewardsFocusRowRef.current = next;
+          setRewardsFocusRow(next);
+        } else if (e.code === 'Enter') {
+          const r = rewardsFocusRowRef.current;
+          if (sub === 'hub') {
+            soundManager.playMenuSelect();
+            if (r === 0) {
+              rewardsSubViewRef.current = 'daily';
+              setRewardsSubView('daily');
+              rewardsFocusRowRef.current = 0;
+              setRewardsFocusRow(0);
+            } else if (r === 1) {
+              rewardsSubViewRef.current = 'achievements';
+              setRewardsSubView('achievements');
+              rewardsFocusRowRef.current = 0;
+              setRewardsFocusRow(0);
+            } else if (r === 2) {
+              rewardsSubViewRef.current = 'spin';
+              setRewardsSubView('spin');
+              rewardsFocusRowRef.current = 0;
+              setRewardsFocusRow(0);
+            } else if (r === 3) {
+              rewardsSubViewRef.current = 'mystery';
+              setRewardsSubView('mystery');
+              rewardsFocusRowRef.current = 0;
+              setRewardsFocusRow(0);
+            } else {
+              setGameState('title');
+            }
+          } else if (sub === 'daily') {
+            if (r === 0) {
+              handleClaimDailyReward();
+            } else {
+              soundManager.playMenuSelect();
+              rewardsSubViewRef.current = 'hub';
+              setRewardsSubView('hub');
+              rewardsFocusRowRef.current = 0;
+              setRewardsFocusRow(0);
+            }
+          } else if (sub === 'spin') {
+            if (r === 0) {
+              window.dispatchEvent(new CustomEvent('snake-trigger-spin-wheel'));
+            } else {
+              soundManager.playMenuSelect();
+              rewardsSubViewRef.current = 'hub';
+              setRewardsSubView('hub');
+              rewardsFocusRowRef.current = 2;
+              setRewardsFocusRow(2);
+            }
+          } else if (sub === 'mystery') {
+            if (r >= 0 && r < unopenedBoxes.length) {
+              const targetBox = unopenedBoxes[r];
+              if (targetBox) {
+                window.dispatchEvent(
+                  new CustomEvent('snake-trigger-open-mystery-box', {
+                    detail: { boxId: targetBox.id },
+                  }),
+                );
+              }
+            } else {
+              soundManager.playMenuSelect();
+              rewardsSubViewRef.current = 'hub';
+              setRewardsSubView('hub');
+              rewardsFocusRowRef.current = 3;
+              setRewardsFocusRow(3);
+            }
+          } else {
+            // achievements subview
+            if (r >= 0 && r < ACHIEVEMENTS_CATALOG.length) {
+              const def = ACHIEVEMENTS_CATALOG[r];
+              if (def) handleClaimAchievementReward(def.id);
+            } else {
+              soundManager.playMenuSelect();
+              rewardsSubViewRef.current = 'hub';
+              setRewardsSubView('hub');
+              rewardsFocusRowRef.current = 1;
+              setRewardsFocusRow(1);
+            }
+          }
+        }
+        return;
+      }
+
+      // Shop Controls (Restored 3-row Skins UI: 0 = Tabs, 1 = Carousel, 2 = Buy/Equip & Back)
+      if (state === 'shop') {
+        const k = e.key.toLowerCase();
+        const isVertKey =
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowDown' ||
+          k === 's';
+        if (e.repeat && !isVertKey) return;
+
+        const items = getShopSkinsByCategory(shopCategoryRef.current);
+        const row = shopFocusRowRef.current;
+        const col = shopFocusColRef.current;
+
+        const getCurrentItemIndex = () => {
+          if (items.length === 0) return 0;
+          const curId = shopPreviewSkinIdRef.current;
+          if (curId) {
+            const idx = items.findIndex((it) => it.id === curId);
+            if (idx >= 0) return idx;
+          }
+          const eqIdx = items.findIndex(
+            (it) => it.id === settingsRef.current.selectedSkinId,
+          );
+          return eqIdx >= 0 ? eqIdx : 0;
+        };
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('title');
+          return;
+        }
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = stepSubpageRow('skins', row, -1);
+          shopFocusRowRef.current = next.row;
+          shopFocusColRef.current = next.col;
+          setShopFocusRow(next.row);
+          setShopFocusCol(next.col);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = stepSubpageRow('skins', row, 1);
+          shopFocusRowRef.current = next.row;
+          shopFocusColRef.current = next.col;
+          setShopFocusRow(next.row);
+          setShopFocusCol(next.col);
+        } else if (
+          e.code === 'ArrowLeft' ||
+          k === 'a' ||
+          e.code === 'ArrowRight' ||
+          k === 'd'
+        ) {
+          const delta: -1 | 1 =
+            e.code === 'ArrowRight' || k === 'd' ? 1 : -1;
+          if (row === 0) {
+            soundManager.playMenuMove();
+            const idx = SHOP_SKIN_CATEGORIES.findIndex(
+              (c) => c.id === shopCategoryRef.current,
+            );
+            const nextCat =
+              SHOP_SKIN_CATEGORIES[
+                (idx + delta + SHOP_SKIN_CATEGORIES.length) %
+                  SHOP_SKIN_CATEGORIES.length
+              ];
+            if (nextCat) {
+              shopCategoryRef.current = nextCat.id;
+              setShopCategory(nextCat.id);
+              const nextItems = getShopSkinsByCategory(nextCat.id);
+              const eqMatch = nextItems.find(
+                (it) => it.id === settingsRef.current.selectedSkinId,
+              );
+              const nextId = eqMatch?.id ?? nextItems[0]?.id ?? null;
+              shopPreviewSkinIdRef.current = nextId;
+              setShopPreviewSkinId(nextId);
+              setShopFeedback(null);
+            }
+          } else if (row === 1) {
+            if (items.length > 0) {
+              const curIdx = getCurrentItemIndex();
+              const nextIdx = (curIdx + delta + items.length) % items.length;
+              const nextItem = items[nextIdx];
+              if (nextItem) {
+                handleShopPreviewItem(nextItem);
+              }
+            }
+          } else {
+            const nextCol = stepSubpageCol('skins', row, col, delta);
+            if (nextCol !== null) {
+              soundManager.playMenuMove();
+              shopFocusColRef.current = nextCol;
+              setShopFocusCol(nextCol);
+            }
+          }
+        } else if (e.code === 'Enter') {
+          if (row === 0) {
+            soundManager.playMenuMove();
+            shopFocusRowRef.current = 1;
+            shopFocusColRef.current = 0;
+            setShopFocusRow(1);
+            setShopFocusCol(0);
+          } else if (row === 2 && col === 1) {
+            soundManager.playMenuSelect();
+            setGameState('title');
+          } else {
+            const item = items[getCurrentItemIndex()];
+            if (item) {
+              const isOwned = saveDataRef.current.ownedSkins.includes(item.id);
+              if (isOwned) handleShopEquipItem(item);
+              else handleShopBuyItem(item);
+            }
+          }
+        }
+        return;
+      }
+
+      // Player Profile Controls (rows 0..2: 0 input, 1 Save, 2 Back)
+      if (state === 'profile') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('title');
+          return;
+        }
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (profileFocusRowRef.current + 2) % 3;
+          profileFocusRowRef.current = next;
+          setProfileFocusRow(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (profileFocusRowRef.current + 1) % 3;
+          profileFocusRowRef.current = next;
+          setProfileFocusRow(next);
+        } else if (e.code === 'Enter') {
+          const row = profileFocusRowRef.current;
+          if (row === 2) {
+            soundManager.playMenuSelect();
+            setGameState('title');
+          }
+        }
+        return;
+      }
+
+      // Level Select Controls: Horizontal-only navigation across 50 Sequential Levels
+      if (state === 'levels') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        const cur = levelSelectFocusIndexRef.current;
+        const backIdx = TOTAL_LEVELS;
+
+        if (e.code === 'Escape') {
+          clearLockedLevelMessage();
+          soundManager.playMenuSelect();
+          setGameState('multiplayer');
+          return;
+        }
+        // Disable vertical navigation (Up/Down/W/S) completely in Campaign Map
+        if (
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowDown' ||
+          k === 's'
+        ) {
+          e.preventDefault();
+          return;
+        }
+        if (e.code === 'ArrowLeft' || k === 'a') {
+          e.preventDefault();
+          const next = stepHorizontalCampaignIndex(cur, 'left');
+          if (next !== cur) {
+            soundManager.playMenuMove();
+            levelSelectFocusIndexRef.current = next;
+            setLevelSelectFocusIndex(next);
+          }
+          clearLockedLevelMessage();
+        } else if (e.code === 'ArrowRight' || k === 'd') {
+          e.preventDefault();
+          const next = stepHorizontalCampaignIndex(cur, 'right');
+          if (next !== cur) {
+            soundManager.playMenuMove();
+            levelSelectFocusIndexRef.current = next;
+            setLevelSelectFocusIndex(next);
+          }
+          clearLockedLevelMessage();
+        } else if (e.code === 'Enter') {
+          if (cur === backIdx) {
+            clearLockedLevelMessage();
+            soundManager.playMenuSelect();
+            setGameState('multiplayer');
+          } else {
+            const lvl = cur + 1;
+            const entry = saveDataRef.current.levels[lvl];
+            if (entry?.unlocked) {
+              clearLockedLevelMessage();
+              soundManager.playMenuSelect();
+              activeConfigLevelNumberRef.current = lvl;
+              setActiveConfigLevelNumber(lvl);
+              levelConfigFocusRowRef.current = 7;
+              levelConfigFocusColRef.current = 0;
+              setLevelConfigFocusRow(7);
+              setLevelConfigFocusCol(0);
+              setGameState('levelconfig');
+            } else {
+              soundManager.playCollision();
+              showLockedLevelMessage(lvl);
+            }
+          }
+        }
+        return;
+      }
+
+      // Level Config Controls (rows 0..8)
+      if (state === 'levelconfig') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        const lvl = activeConfigLevelNumberRef.current;
+        const entry = saveDataRef.current.levels[lvl];
+        if (!entry) return;
+        const cfg = entry.config;
+        const row = levelConfigFocusRowRef.current;
+        const col = levelConfigFocusColRef.current;
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('levels');
+          return;
+        }
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (row + 8) % 9;
+          levelConfigFocusRowRef.current = next;
+          setLevelConfigFocusRow(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (row + 1) % 9;
+          levelConfigFocusRowRef.current = next;
+          setLevelConfigFocusRow(next);
+        } else if (
+          e.code === 'ArrowLeft' ||
+          k === 'a' ||
+          e.code === 'ArrowRight' ||
+          k === 'd'
+        ) {
+          const delta: -1 | 1 =
+            e.code === 'ArrowRight' || k === 'd' ? 1 : -1;
+          const stepArr = <T,>(arr: readonly T[], val: T): T => {
+            const i = arr.indexOf(val);
+            const safe = i >= 0 ? i : 0;
+            return arr[(safe + delta + arr.length) % arr.length];
+          };
+          if (row === 0) {
+            handleUpdateLevelConfig(lvl, {
+              botCount: stepArr([1, 2, 3, 4, 5] as const, cfg.botCount),
+            });
+          } else if (row === 1) {
+            handleUpdateLevelConfig(lvl, {
+              botDifficulty: stepArr(
+                ['easy', 'normal', 'hard'] as BotDifficulty[],
+                cfg.botDifficulty,
+              ),
+            });
+          } else if (row === 2) {
+            handleUpdateLevelConfig(lvl, {
+              gameSpeed: stepArr(
+                ['slow', 'normal', 'fast'] as LevelGameSpeed[],
+                cfg.gameSpeed,
+              ),
+            });
+          } else if (row === 3) {
+            handleUpdateLevelConfig(lvl, {
+              backgroundId: stepArr(
+                saveDataRef.current.ownedBackgrounds,
+                cfg.backgroundId,
+              ),
+            });
+          } else if (row === 4) {
+            handleUpdateLevelConfig(lvl, {
+              musicTrackId: stepArr(
+                saveDataRef.current.ownedMusic,
+                cfg.musicTrackId,
+              ),
+            });
+          } else if (row === 5) {
+            handleUpdateLevelConfig(lvl, {
+              playerSkinId: stepArr(
+                saveDataRef.current.ownedSkins,
+                cfg.playerSkinId,
+              ),
+            });
+          } else if (row === 6) {
+            handleUpdateLevelConfig(lvl, {
+              botSkinMode: cfg.botSkinMode === 'auto' ? 'custom' : 'auto',
+            });
+          } else if (row === 7) {
+            soundManager.playMenuMove();
+            const nextCol: 0 | 1 = col === 0 ? 1 : 0;
+            levelConfigFocusColRef.current = nextCol;
+            setLevelConfigFocusCol(nextCol);
+          }
+        } else if (e.code === 'Enter') {
+          if (row === 8) {
+            soundManager.playMenuSelect();
+            setGameState('levels');
+          } else if (row === 7 && col === 1) {
+            handleRandomizeLevelConfig(lvl);
+          } else {
+            soundManager.playMenuSelect();
+            requestStartLevel(lvl);
+          }
+        }
+        return;
+      }
+
+      // Customization Hub & Subpage Controls
+      if (state === 'customizations' || state === 'skins') {
+        const k = e.key.toLowerCase();
+        const isVertKey =
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowDown' ||
+          k === 's';
+        if (e.repeat && !isVertKey) return;
+        const mode =
+          state === 'skins' ? 'subpage' : customizationScreenModeRef.current;
+
+        if (mode === 'hub') {
+          if (e.code === 'Escape') {
+            exitCustomizations();
+            return;
+          }
+          if (e.code === 'ArrowUp' || k === 'w') {
+            soundManager.playMenuMove();
+            const next = stepHubIndex(customizationHubIndexRef.current, -1);
+            customizationHubIndexRef.current = next;
+            setCustomizationHubIndex(next);
+            return;
+          }
+          if (e.code === 'ArrowDown' || k === 's') {
+            soundManager.playMenuMove();
+            const next = stepHubIndex(customizationHubIndexRef.current, 1);
+            customizationHubIndexRef.current = next;
+            setCustomizationHubIndex(next);
+            return;
+          }
+          if (e.code === 'Enter') {
+            const item =
+              CUSTOMIZATION_HUB_ITEMS[customizationHubIndexRef.current];
+            if (item) {
+              if (item.id === 'back') {
+                exitCustomizations();
+              } else {
+                openCustomizationCategory(item.id);
+              }
+            }
+          }
+          return;
+        }
+
+        if (liveBgPeekRef.current) {
+          if (e.code === 'Escape') {
+            soundManager.playMenuSelect();
+            setLiveBgPeek(false);
+            return;
+          }
+          if (e.code === 'ArrowLeft' || k === 'a') {
+            soundManager.playMenuMove();
+            setLivePeekFocusIndex((prev) => stepLivePeekFocus(prev, -1));
+            return;
+          }
+          if (e.code === 'ArrowRight' || k === 'd') {
+            soundManager.playMenuMove();
+            setLivePeekFocusIndex((prev) => stepLivePeekFocus(prev, 1));
+            return;
+          }
+          if (e.code === 'Enter') {
+            const idx = livePeekFocusIndexRef.current;
+            if (idx === 0) {
+              stepBgCarousel(-1);
+            } else if (idx === 1) {
+              stepBgCarousel(1);
+            } else if (idx === 2) {
+              const focused = BACKGROUND_THEMES[bgCarouselIndexRef.current];
+              if (focused) {
+                handleSelectOrPurchaseCosmetic('backgrounds', focused.id);
+              }
+            } else {
+              soundManager.playMenuSelect();
+              setLiveBgPeek(false);
+            }
+          }
+          return;
+        }
+
+        if (e.code === 'Escape') {
+          if (state === 'skins') {
+            exitCustomizations();
+          } else {
+            backToCustomizationHub();
+          }
+          return;
+        }
+
+        const activeCat =
+          state === 'skins' ? 'skins' : customizationCategoryRef.current;
+        const row = customSubFocusRowRef.current;
+        const col = customSubFocusColRef.current;
+
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = stepSubpageRow(activeCat, row, -1);
+          customSubFocusRowRef.current = next.row;
+          customSubFocusColRef.current = next.col;
+          setCustomSubFocusRow(next.row);
+          setCustomSubFocusCol(next.col);
+          return;
+        }
+
+        if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = stepSubpageRow(activeCat, row, 1);
+          customSubFocusRowRef.current = next.row;
+          customSubFocusColRef.current = next.col;
+          setCustomSubFocusRow(next.row);
+          setCustomSubFocusCol(next.col);
+          return;
+        }
+
+        const isLeft = e.code === 'ArrowLeft' || k === 'a';
+        const isRight = e.code === 'ArrowRight' || k === 'd';
+
+        if (isLeft || isRight) {
+          const delta: -1 | 1 = isRight ? 1 : -1;
+          const cur = settingsRef.current;
+
+          if (activeCat === 'skins') {
+            if (row === 0) {
+              const order: readonly SkinCategoryId[] = [
+                'normal',
+                'epic',
+                'premium',
+                'legendary',
+              ];
+              const curIdx = order.indexOf(skinCategoryRef.current);
+              const nextCat =
+                order[(curIdx + delta + order.length) % order.length];
+              if (nextCat) {
+                handleSelectSkinCategory(nextCat);
+              }
+            } else if (row === 1) {
+              stepSkinCarousel(delta);
+            } else {
+              const nextCol = stepSubpageCol('skins', row, col, delta);
+              if (nextCol !== null) {
+                soundManager.playMenuMove();
+                customSubFocusColRef.current = nextCol;
+                setCustomSubFocusCol(nextCol);
+              }
+            }
+            return;
+          }
+
+          if (activeCat === 'backgrounds') {
+            if (row === 0 || row === 1) {
+              stepBgCarousel(delta);
+            } else {
+              const nextCol = stepSubpageCol('backgrounds', row, col, delta);
+              if (nextCol !== null) {
+                soundManager.playMenuMove();
+                customSubFocusColRef.current = nextCol;
+                setCustomSubFocusCol(nextCol);
+              }
+            }
+            return;
+          }
+
+          if (activeCat === 'music') {
+            if (row === 0) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({ musicEnabled: !cur.musicEnabled });
+            } else if (row === 1) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({
+                musicVolume: adjustClampedPercent01(cur.musicVolume, delta * 5),
+              });
+            } else {
+              const nextCol = stepSubpageCol('music', row, col, delta);
+              if (nextCol !== null) {
+                soundManager.playMenuMove();
+                customSubFocusColRef.current = nextCol;
+                setCustomSubFocusCol(nextCol);
+              }
+            }
+            return;
+          }
+
+          if (activeCat === 'effects') {
+            if (row === 0) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({ soundEnabled: !cur.soundEnabled });
+            } else if (row === 1) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({
+                sfxVolume: adjustClampedPercent01(cur.sfxVolume, delta * 5),
+              });
+            } else if (row >= 2 && row < 2 + SFX_ORDER.length) {
+              const nextCol = stepSubpageCol('effects', row, col, delta);
+              if (nextCol !== null) {
+                soundManager.playMenuMove();
+                customSubFocusColRef.current = nextCol;
+                setCustomSubFocusCol(nextCol);
+              }
+            } else if (row === 8) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({
+                vfx: {
+                  ...cur.vfx,
+                  intensity: adjustClampedPercent01(
+                    cur.vfx.intensity,
+                    delta * 5,
+                  ),
+                },
+              });
+            } else if (row >= 9 && row < 9 + VFX_ORDER.length) {
+              const key = VFX_ORDER[row - 9];
+              if (key) {
+                soundManager.playMenuMove();
+                handleUpdateSettings({
+                  vfx: { ...cur.vfx, [key]: !cur.vfx[key] },
+                });
+              }
+            } else if (
+              row >= EFFECTS_LIBRARY_START_ROW &&
+              row < EFFECTS_BACK_ROW
+            ) {
+              const nextCol = stepSubpageCol('effects', row, col, delta);
+              if (nextCol !== null) {
+                soundManager.playMenuMove();
+                customSubFocusColRef.current = nextCol;
+                setCustomSubFocusCol(nextCol);
+              }
+            }
+            return;
+          }
+          return;
+        }
+
+        if (e.code === 'Enter') {
+          const cur = settingsRef.current;
+
+          if (activeCat === 'skins') {
+            if (row === 0) {
+              soundManager.playMenuMove();
+              customSubFocusRowRef.current = 1;
+              customSubFocusColRef.current = 0;
+              setCustomSubFocusRow(1);
+              setCustomSubFocusCol(0);
+            } else if (row === 2 && col === 1) {
+              if (state === 'skins') exitCustomizations();
+              else backToCustomizationHub();
+            } else {
+              const catSkins = getSkinsByCategory(skinCategoryRef.current);
+              const focused = catSkins[skinCarouselIndexRef.current];
+              if (focused) {
+                handleSelectOrPurchaseCosmetic('skins', focused.id);
+              }
+            }
+            return;
+          }
+
+          if (activeCat === 'backgrounds') {
+            if (row === 0) {
+              soundManager.playMenuSelect();
+              setLivePeekFocusIndex(2);
+              setLiveBgPeek(true);
+            } else if (row === 2 && col === 1) {
+              backToCustomizationHub();
+            } else {
+              const focused = BACKGROUND_THEMES[bgCarouselIndexRef.current];
+              if (focused) {
+                handleSelectOrPurchaseCosmetic('backgrounds', focused.id);
+              }
+            }
+            return;
+          }
+
+          if (activeCat === 'music') {
+            if (row === 0) {
+              soundManager.playMenuSelect();
+              handleUpdateSettings({ musicEnabled: !cur.musicEnabled });
+            } else if (row === 1) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({
+                musicVolume: adjustClampedPercent01(cur.musicVolume, 5),
+              });
+            } else if (row >= 2 && row < 2 + MUSIC_TRACKS.length) {
+              const track = MUSIC_TRACKS[row - 2];
+              if (track) {
+                if (col === 0) {
+                  handleToggleTrackPreview(track.id);
+                } else {
+                  handleSelectOrPurchaseCosmetic('music', track.id);
+                }
+              }
+            } else if (row === 2 + MUSIC_TRACKS.length) {
+              backToCustomizationHub();
+            }
+            return;
+          }
+
+          if (activeCat === 'effects') {
+            if (row === 0) {
+              soundManager.playMenuSelect();
+              handleUpdateSettings({ soundEnabled: !cur.soundEnabled });
+            } else if (row === 1) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({
+                sfxVolume: adjustClampedPercent01(cur.sfxVolume, 5),
+              });
+            } else if (row >= 2 && row < 2 + SFX_ORDER.length) {
+              const key = SFX_ORDER[row - 2];
+              if (key) {
+                if (col === 0) {
+                  handlePreviewSfx(key);
+                } else {
+                  soundManager.playMenuSelect();
+                  handleUpdateSettings({
+                    sfxToggles: {
+                      ...cur.sfxToggles,
+                      [key]: !cur.sfxToggles[key],
+                    },
+                  });
+                }
+              }
+            } else if (row === 8) {
+              soundManager.playMenuMove();
+              handleUpdateSettings({
+                vfx: {
+                  ...cur.vfx,
+                  intensity: adjustClampedPercent01(cur.vfx.intensity, 5),
+                },
+              });
+            } else if (row >= 9 && row < 9 + VFX_ORDER.length) {
+              const key = VFX_ORDER[row - 9];
+              if (key) {
+                soundManager.playMenuSelect();
+                handleUpdateSettings({
+                  vfx: { ...cur.vfx, [key]: !cur.vfx[key] },
+                });
+              }
+            } else if (
+              row >= EFFECTS_LIBRARY_START_ROW &&
+              row < EFFECTS_BACK_ROW
+            ) {
+              const fx = SOUND_EFFECTS[row - EFFECTS_LIBRARY_START_ROW];
+              if (fx) {
+                if (col === 0) {
+                  soundManager.previewSoundEffect(fx.id);
+                } else {
+                  handleUpdateSettings({ selectedSoundEffectId: fx.id });
+                  soundManager.previewSoundEffect(fx.id);
+                }
+              }
+            } else if (row === EFFECTS_BACK_ROW) {
+              backToCustomizationHub();
+            }
+          }
+        }
+        return;
+      }
+
+      // Multiplayer Menu Controls
+      if (state === 'multiplayer') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        const count = MULTIPLAYER_OPTIONS.length;
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (multiplayerSelectedRef.current - 1 + count) % count;
+          multiplayerSelectedRef.current = next;
+          setMultiplayerSelectedIndex(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (multiplayerSelectedRef.current + 1) % count;
+          multiplayerSelectedRef.current = next;
+          setMultiplayerSelectedIndex(next);
+        } else if (e.code === 'Enter') {
+          const option = MULTIPLAYER_OPTIONS[multiplayerSelectedRef.current];
+          if (option) activateMultiplayerOption(option.id);
+        } else if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('title');
+        }
+        return;
+      }
+
+      // Create Room Controls
+      if (state === 'room') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('multiplayer');
+          return;
+        }
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (roomFocusIndexRef.current + 4) % 5;
+          roomFocusIndexRef.current = next;
+          setRoomFocusIndex(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (roomFocusIndexRef.current + 1) % 5;
+          roomFocusIndexRef.current = next;
+          setRoomFocusIndex(next);
+        } else if (
+          e.code === 'ArrowLeft' ||
+          k === 'a' ||
+          e.code === 'ArrowRight' ||
+          k === 'd'
+        ) {
+          const idx = roomFocusIndexRef.current;
+          if (idx === 0 || idx === 1) {
+            soundManager.playMenuMove();
+            const next = idx === 0 ? 1 : 0;
+            roomFocusIndexRef.current = next;
+            setRoomFocusIndex(next);
+          } else if (idx === 2 || idx === 3) {
+            soundManager.playMenuMove();
+            const next = idx === 2 ? 3 : 2;
+            roomFocusIndexRef.current = next;
+            setRoomFocusIndex(next);
+          }
+        } else if (e.code === 'Enter') {
+          const idx = roomFocusIndexRef.current;
+          if (idx === 0) {
+            soundManager.playMenuSelect();
+            roomActionsRef.current?.copyCode();
+          } else if (idx === 1) {
+            soundManager.playMenuSelect();
+            roomActionsRef.current?.regenerateCode();
+          } else if (idx === 2) {
+            soundManager.playMenuSelect();
+            roomActionsRef.current?.focusInput();
+          } else if (idx === 3) {
+            soundManager.playMenuSelect();
+            roomActionsRef.current?.submitJoin();
+          } else {
+            soundManager.playMenuSelect();
+            setGameState('multiplayer');
+          }
+        }
+        return;
+      }
+
+      // Bot Setup Controls
+      if (state === 'botsetup') {
+        const k = e.key.toLowerCase();
+        const isVertKey =
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowDown' ||
+          k === 's';
+        if (e.repeat && !isVertKey) return;
+        const botCountChoices: BotMatchCount[] = [1, 2, 3, 5, 10];
+        const botSpeedChoices: BotSpeed[] = ['slow', 'medium', 'fast'];
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('multiplayer');
+        } else if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const next = (botSetupFocusRowRef.current + 3) % 4;
+          botSetupFocusRowRef.current = next;
+          setBotSetupFocusRow(next);
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const next = (botSetupFocusRowRef.current + 1) % 4;
+          botSetupFocusRowRef.current = next;
+          setBotSetupFocusRow(next);
+        } else if (e.code === 'ArrowLeft' || k === 'a') {
+          const row = botSetupFocusRowRef.current;
+          if (row === 0) {
+            soundManager.playMenuMove();
+            const idx = Math.max(0, botCountChoices.indexOf(botCountRef.current));
+            const nextCount =
+              botCountChoices[
+                (idx + botCountChoices.length - 1) % botCountChoices.length
+              ];
+            botCountRef.current = nextCount;
+            setBotCount(nextCount);
+          } else if (row === 1) {
+            soundManager.playMenuMove();
+            const idx = botSpeedChoices.indexOf(botSpeedRef.current);
+            setBotSpeed(botSpeedChoices[(idx + 2) % 3]);
+          }
+        } else if (e.code === 'ArrowRight' || k === 'd') {
+          const row = botSetupFocusRowRef.current;
+          if (row === 0) {
+            soundManager.playMenuMove();
+            const idx = Math.max(0, botCountChoices.indexOf(botCountRef.current));
+            const nextCount = botCountChoices[(idx + 1) % botCountChoices.length];
+            botCountRef.current = nextCount;
+            setBotCount(nextCount);
+          } else if (row === 1) {
+            soundManager.playMenuMove();
+            const idx = botSpeedChoices.indexOf(botSpeedRef.current);
+            setBotSpeed(botSpeedChoices[(idx + 1) % 3]);
+          }
+        } else if (e.code === 'Enter') {
+          soundManager.playMenuSelect();
+          if (botSetupFocusRowRef.current === 3) {
+            setGameState('multiplayer');
+          } else {
+            requestStartBotMatch();
+          }
+        }
+        return;
+      }
+
+      // Settings Controls (Dynamic rows: 0..6 base, optional row 7 for equipped power snake ability, then Customizations & Back)
+      if (state === 'settings') {
+        const k = e.key.toLowerCase();
+        const isVertKey =
+          e.code === 'ArrowUp' ||
+          k === 'w' ||
+          e.code === 'ArrowDown' ||
+          k === 's';
+        if (e.repeat && !isVertKey) return;
+        const layout = getSettingsRowLayout(
+          settingsRef.current.selectedSkinId,
+          saveDataRef.current.ownedSkins,
+        );
+        const totalRows = layout.totalRows;
+        const speedOrder: SpeedPreset[] = ['relaxed', 'standard', 'fast'];
+
+        const toggleEquippedAbility = () => {
+          const cur = settingsRef.current;
+          if (!layout.equippedPowerAbility) return;
+          if (layout.equippedPowerAbility.id === 'infinite-magnet') {
+            handleUpdateSettings({
+              infiniteMagnetEnabled: !cur.infiniteMagnetEnabled,
+            });
+          } else if (layout.equippedPowerAbility.id === 'infinite-shield') {
+            handleUpdateSettings({
+              infiniteShieldEnabled: !cur.infiniteShieldEnabled,
+            });
+          } else if (layout.equippedPowerAbility.id === 'triple-fruit') {
+            handleUpdateSettings({
+              tripleFruitEnabled: !cur.tripleFruitEnabled,
+            });
+          }
+        };
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('title');
+          return;
+        }
+        if (e.code === 'ArrowUp' || k === 'w') {
+          soundManager.playMenuMove();
+          const currentRow = Math.min(settingsFocusRowRef.current, totalRows - 1);
+          const next = (currentRow + totalRows - 1) % totalRows;
+          settingsFocusRowRef.current = next;
+          setSettingsFocusRow(next);
+          return;
+        }
+        if (e.code === 'ArrowDown' || k === 's') {
+          soundManager.playMenuMove();
+          const currentRow = Math.min(settingsFocusRowRef.current, totalRows - 1);
+          const next = (currentRow + 1) % totalRows;
+          settingsFocusRowRef.current = next;
+          setSettingsFocusRow(next);
+          return;
+        }
+
+        const isLeft = e.code === 'ArrowLeft' || k === 'a';
+        const isRight = e.code === 'ArrowRight' || k === 'd';
+        if (isLeft || isRight) {
+          const delta = isRight ? 1 : -1;
+          const row = settingsFocusRowRef.current;
+          const cur = settingsRef.current;
+
+          if (row === 0) {
+            soundManager.playMenuMove();
+            handleUpdateSettings({ muted: !cur.muted });
+          } else if (row === 1) {
+            soundManager.playMenuMove();
+            handleUpdateSettings({ musicEnabled: !cur.musicEnabled });
+          } else if (row === 2) {
+            soundManager.playMenuMove();
+            const nextVol =
+              Math.round(
+                Math.min(1, Math.max(0, cur.musicVolume + delta * 0.05)) * 100,
+              ) / 100;
+            handleUpdateSettings({ musicVolume: nextVol });
+          } else if (row === 3) {
+            soundManager.playMenuMove();
+            handleUpdateSettings({ soundEnabled: !cur.soundEnabled });
+          } else if (row === 4) {
+            soundManager.playMenuMove();
+            const nextVol =
+              Math.round(
+                Math.min(1, Math.max(0, cur.sfxVolume + delta * 0.05)) * 100,
+              ) / 100;
+            handleUpdateSettings({ sfxVolume: nextVol });
+          } else if (row === 5) {
+            soundManager.playMenuMove();
+            const idx = speedOrder.indexOf(cur.speedPreset);
+            const nextPreset = speedOrder[(idx + (delta > 0 ? 1 : 2)) % 3];
+            handleUpdateSettings({ speedPreset: nextPreset });
+          } else if (row === 6) {
+            soundManager.playMenuMove();
+            handleUpdateSettings({
+              backgroundSnakesEnabled: !cur.backgroundSnakesEnabled,
+            });
+          } else if (
+            layout.abilityRow !== null &&
+            row === layout.abilityRow &&
+            layout.equippedPowerAbility
+          ) {
+            soundManager.playMenuMove();
+            toggleEquippedAbility();
+          }
+          return;
+        }
+
+        if (e.code === 'Enter') {
+          const row = settingsFocusRowRef.current;
+          const cur = settingsRef.current;
+          if (row === 0) {
+            soundManager.playMenuSelect();
+            handleUpdateSettings({ muted: !cur.muted });
+          } else if (row === 1) {
+            soundManager.playMenuSelect();
+            handleUpdateSettings({ musicEnabled: !cur.musicEnabled });
+          } else if (row === 3) {
+            soundManager.playMenuSelect();
+            handleUpdateSettings({ soundEnabled: !cur.soundEnabled });
+          } else if (row === 5) {
+            soundManager.playMenuSelect();
+            const idx = speedOrder.indexOf(cur.speedPreset);
+            handleUpdateSettings({ speedPreset: speedOrder[(idx + 1) % 3] });
+          } else if (row === 6) {
+            soundManager.playMenuSelect();
+            handleUpdateSettings({
+              backgroundSnakesEnabled: !cur.backgroundSnakesEnabled,
+            });
+          } else if (
+            layout.abilityRow !== null &&
+            row === layout.abilityRow &&
+            layout.equippedPowerAbility
+          ) {
+            soundManager.playMenuSelect();
+            toggleEquippedAbility();
+          } else if (row === layout.customizationsRow) {
+            soundManager.playMenuSelect();
+            openCustomizations('skins', 'settings');
+          } else if (row === layout.backRow) {
+            soundManager.playMenuSelect();
+            setGameState('title');
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    activateMainMenuOption,
+    activateMultiplayerOption,
+    backToCustomizationHub,
+    exitCustomizations,
+    goToLevelSelect,
+    goToMainMenu,
+    handleClaimAchievementReward,
+    handleClaimDailyReward,
+    handlePreviewSfx,
+    handleRandomizeLevelConfig,
+    handleSelectOrPurchaseCosmetic,
+    handleShopBuyItem,
+    handleShopEquipItem,
+    handleShopPreviewItem,
+    handleToggleTrackPreview,
+    handleUpdateLevelConfig,
+    handleUpdateSettings,
+    openCustomizationCategory,
+    openCustomizations,
+    pauseGame,
+    requestStartBotMatch,
+    requestStartLevel,
+    restartActiveMode,
+    resumeGame,
+    stepBgCarousel,
+    stepSkinCarousel,
+    togglePause,
+  ]);
+
+  // Touch swipe controls for mobile/tablet playability
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (gameStateRef.current !== 'playing') return;
+    const touch = e.touches[0];
+    if (touch) {
+      touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (gameStateRef.current !== 'playing' || !touchStartRef.current) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+
+    const dx = touch.clientX - touchStartRef.current.x;
+    const dy = touch.clientY - touchStartRef.current.y;
+    const threshold = 22;
+
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+
+    const dir: Direction =
+      Math.abs(dx) > Math.abs(dy)
+        ? dx > 0
+          ? 'RIGHT'
+          : 'LEFT'
+        : dy > 0
+          ? 'DOWN'
+          : 'UP';
+
+    const nowMs = performance.now();
+    if (gameModeRef.current === 'single' && snakeStateRef.current) {
+      const prevQueueLen = snakeStateRef.current.directionQueue.length;
+      const next = enqueueDirection(snakeStateRef.current, dir);
+      if (next !== snakeStateRef.current) {
+        snakeStateRef.current = next;
+        const intervalMs = getEffectiveIntervalMs(
+          getTickIntervalMs(next.score, settingsRef.current.speedPreset),
+          next,
+        );
+        if (
+          prevQueueLen === 0 &&
+          nowMs - lastFastTurnAtRef.current >= intervalMs * 0.85
+        ) {
+          tickAccumulatorRef.current =
+            tickAccumulatorRef.current >= intervalMs * 0.38
+              ? Math.max(tickAccumulatorRef.current, intervalMs)
+              : Math.max(tickAccumulatorRef.current, intervalMs * 0.65);
+          lastFastTurnAtRef.current = nowMs;
+        }
+        soundManager.playTurn();
+      }
+    } else if (
+      (gameModeRef.current === 'bots' || gameModeRef.current === 'level') &&
+      botMatchRef.current
+    ) {
+      const prevQueueLen = botMatchRef.current.snakes[0]?.directionQueue.length ?? 0;
+      const next = enqueuePlayerBotMatchDirection(botMatchRef.current, dir);
+      if (next !== botMatchRef.current) {
+        const lvlCfg =
+          gameModeRef.current === 'level' ? activeLevelConfigRef.current : null;
+        const effectivePreset = lvlCfg
+          ? levelSpeedToPresets(lvlCfg.gameSpeed).speedPreset
+          : settingsRef.current.speedPreset;
+        const nextPlayer = next.snakes[0];
+        if (nextPlayer && prevQueueLen === 0) {
+          const intervalMs = getEffectiveIntervalMs(
+            getTickIntervalMs(nextPlayer.score, effectivePreset),
+            nextPlayer,
+          );
+          if (nowMs - lastFastTurnAtRef.current >= intervalMs * 0.85) {
+            nextPlayer.moveAccumulatorMs =
+              nextPlayer.moveAccumulatorMs >= intervalMs * 0.38
+                ? Math.max(nextPlayer.moveAccumulatorMs, intervalMs)
+                : Math.max(nextPlayer.moveAccumulatorMs, intervalMs * 0.65);
+            lastFastTurnAtRef.current = nowMs;
+          }
+        }
+        botMatchRef.current = next;
+        soundManager.playTurn();
+      }
+    }
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const activeSkinIdForHud =
+    gameMode === 'level' && activeLevelNumber !== null
+      ? (saveData.levels[activeLevelNumber]?.config.playerSkinId ??
+        settings.selectedSkinId)
+      : settings.selectedSkinId;
+
+  return (
+    <div
+      ref={containerRef}
+      data-hide-cursor={shouldHideCursor ? 'true' : undefined}
+      className="relative h-dvh w-screen overflow-hidden bg-black text-white"
+    >
+      <canvas
+        ref={canvasRef}
+        data-testid="game-canvas"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        className="block h-full w-full"
+      />
+
+      <MenuScreens
+        gameState={gameState}
+        highScore={highScore}
+        saveData={saveData}
+        selectedIndex={menuSelectedIndex}
+        multiplayerSelectedIndex={multiplayerSelectedIndex}
+        customizationScreenMode={customizationScreenMode}
+        customizationHubIndex={customizationHubIndex}
+        customizationCategory={customizationCategory}
+        customSubFocusRow={customSubFocusRow}
+        customSubFocusCol={customSubFocusCol}
+        livePeekFocusIndex={livePeekFocusIndex}
+        skinCategory={skinCategory}
+        skinCarouselIndex={skinCarouselIndex}
+        bgCarouselIndex={bgCarouselIndex}
+        liveBgPeek={liveBgPeek}
+        previewingTrackId={previewingTrackId}
+        customNoticeMessage={customNoticeMessage}
+        rewardsSubView={rewardsSubView}
+        rewardsFocusRow={rewardsFocusRow}
+        rewardsClaimToast={rewardsClaimToast}
+        spinWheelResult={spinWheelResult}
+        shopCategory={shopCategory}
+        shopFocusRow={shopFocusRow}
+        shopFocusCol={shopFocusCol}
+        shopPreviewSkinId={shopPreviewSkinId}
+        shopFeedback={shopFeedback}
+        profileFocusRow={profileFocusRow}
+        levelSelectFocusIndex={levelSelectFocusIndex}
+        lockedLevelMessage={lockedLevelMessage}
+        activeConfigLevelNumber={activeConfigLevelNumber}
+        levelConfigFocusRow={levelConfigFocusRow}
+        levelConfigFocusCol={levelConfigFocusCol}
+        levelVictoryFocusIndex={levelVictoryFocusIndex}
+        runSummary={runSummary}
+        botCount={botCount}
+        botSpeed={botSpeed}
+        botSetupFocusRow={botSetupFocusRow}
+        roomFocusIndex={roomFocusIndex}
+        settingsFocusRow={settingsFocusRow}
+        isFullscreen={isFullscreen}
+        settings={settings}
+        roomActionsRef={roomActionsRef}
+        onSelectIndex={setMenuSelectedIndex}
+        onMultiplayerSelectIndex={setMultiplayerSelectedIndex}
+        onCustomizationHubIndexChange={setCustomizationHubIndex}
+        onOpenCustomizationCategory={openCustomizationCategory}
+        onBackToCustomizationHub={backToCustomizationHub}
+        onCustomSubFocusChange={handleSubFocusChange}
+        onLivePeekFocusChange={setLivePeekFocusIndex}
+        onSelectSkinCategory={handleSelectSkinCategory}
+        onSetSkinCarouselIndex={setCarouselIndexWithSound}
+        onStepSkinCarousel={stepSkinCarousel}
+        onSetBgCarouselIndex={setBgCarouselIndexWithSound}
+        onStepBgCarousel={stepBgCarousel}
+        onToggleLiveBgPeek={() => {
+          soundManager.playMenuSelect();
+          setLivePeekFocusIndex(2);
+          setLiveBgPeek((prev) => !prev);
+        }}
+        onToggleTrackPreview={handleToggleTrackPreview}
+        onPreviewSfx={handlePreviewSfx}
+        onPreviewSoundEffectId={(id) => soundManager.previewSoundEffect(id)}
+        onSelectSoundEffectId={(id) => {
+          handleUpdateSettings({ selectedSoundEffectId: id });
+          soundManager.previewSoundEffect(id);
+        }}
+        onSelectOrPurchaseCosmetic={handleSelectOrPurchaseCosmetic}
+        onRewardsSubViewChange={(view) => {
+          soundManager.playMenuSelect();
+          rewardsSubViewRef.current = view;
+          setRewardsSubView(view);
+          rewardsFocusRowRef.current = 0;
+          setRewardsFocusRow(0);
+          setRewardsClaimToast(null);
+        }}
+        onRewardsFocusRowChange={(row) => {
+          rewardsFocusRowRef.current = row;
+          setRewardsFocusRow(row);
+        }}
+        onClaimDailyReward={handleClaimDailyReward}
+        onClaimAchievementReward={handleClaimAchievementReward}
+        onSpinWheelComplete={handleSpinWheelComplete}
+        onClearSpinWheelResult={() => setSpinWheelResult(null)}
+        onShopCategoryChange={(cat) => {
+          soundManager.playMenuSelect();
+          shopCategoryRef.current = cat;
+          setShopCategory(cat);
+          const nextItems = getShopSkinsByCategory(cat);
+          const eqMatch = nextItems.find(
+            (it) => it.id === settingsRef.current.selectedSkinId,
+          );
+          const nextId = eqMatch?.id ?? nextItems[0]?.id ?? null;
+          shopPreviewSkinIdRef.current = nextId;
+          setShopPreviewSkinId(nextId);
+          shopFocusRowRef.current = 1;
+          setShopFocusRow(1);
+          shopFocusColRef.current = 0;
+          setShopFocusCol(0);
+          setShopFeedback(null);
+        }}
+        onShopFocusChange={(row, col) => {
+          shopFocusRowRef.current = row;
+          setShopFocusRow(row);
+          if (col !== undefined) {
+            shopFocusColRef.current = col;
+            setShopFocusCol(col);
+          }
+        }}
+        onShopPreviewItem={handleShopPreviewItem}
+        onShopBuyItem={handleShopBuyItem}
+        onShopEquipItem={handleShopEquipItem}
+        onProfileFocusRowChange={setProfileFocusRow}
+        onSavePlayerName={(trimmedName) => {
+          soundManager.playMenuSelect();
+          commitSaveData((prev) => ({
+            ...prev,
+            playerName: trimmedName,
+          }));
+        }}
+        onLevelSelectFocusIndexChange={setLevelSelectFocusIndex}
+        onSelectLevelToConfigure={(lvl) => {
+          clearLockedLevelMessage();
+          soundManager.playMenuSelect();
+          activeConfigLevelNumberRef.current = lvl;
+          setActiveConfigLevelNumber(lvl);
+          levelConfigFocusRowRef.current = 7;
+          levelConfigFocusColRef.current = 0;
+          setLevelConfigFocusRow(7);
+          setLevelConfigFocusCol(0);
+          setGameState('levelconfig');
+        }}
+        onLockedLevelClick={(lvl) => {
+          soundManager.playCollision();
+          showLockedLevelMessage(lvl);
+        }}
+        onLevelConfigFocusChange={(row, col) => {
+          setLevelConfigFocusRow(row);
+          if (col !== undefined) setLevelConfigFocusCol(col);
+        }}
+        onUpdateLevelConfig={handleUpdateLevelConfig}
+        onRandomizeLevelConfig={handleRandomizeLevelConfig}
+        onStartConfiguredLevel={(lvl) => {
+          soundManager.playMenuSelect();
+          requestStartLevel(lvl);
+        }}
+        onLevelVictoryFocusIndexChange={setLevelVictoryFocusIndex}
+        onNextLevel={() => {
+          const cur = activeLevelNumberRef.current ?? 1;
+          const nextLvl = Math.min(TOTAL_LEVELS, cur + 1);
+          soundManager.playMenuSelect();
+          setActiveConfigLevelNumber(nextLvl);
+          requestStartLevel(nextLvl);
+        }}
+        onRetryLevel={() => {
+          const cur = activeLevelNumberRef.current ?? 1;
+          soundManager.playRestart();
+          requestStartLevel(cur);
+        }}
+        onOpenLevelSelect={goToLevelSelect}
+        onOpenRewardsMystery={() => {
+          soundManager.playMenuSelect();
+          rewardsSubViewRef.current = 'mystery';
+          setRewardsSubView('mystery');
+          rewardsFocusRowRef.current = 0;
+          setRewardsFocusRow(0);
+          setGameState('rewards');
+        }}
+        onOpenMysteryBox={handleOpenMysteryBox}
+        onEquipOwnedCosmetic={handleEquipOwnedCosmetic}
+        onSelectBotCount={setBotCount}
+        onSelectBotSpeed={setBotSpeed}
+        onBotSetupFocusRow={setBotSetupFocusRow}
+        onRoomFocusChange={setRoomFocusIndex}
+        onSettingsFocusChange={setSettingsFocusRow}
+        onActivateOption={activateMainMenuOption}
+        onActivateMultiplayerOption={activateMultiplayerOption}
+        onStartBotMatch={() => {
+          soundManager.playMenuSelect();
+          requestStartBotMatch();
+        }}
+        onBackToMenu={() => {
+          soundManager.playMenuSelect();
+          setGameState('title');
+        }}
+        onBackFromCustomizations={exitCustomizations}
+        onBackToMultiplayer={() => {
+          soundManager.playMenuSelect();
+          setGameState('multiplayer');
+        }}
+        onOpenCustomizations={(cat = 'skins') => {
+          soundManager.playMenuSelect();
+          openCustomizations(cat, 'settings');
+        }}
+        onHoverSound={() => soundManager.playMenuMove()}
+        onUpdateSettings={handleUpdateSettings}
+        walletSection={walletSection}
+        walletFocusZone={walletFocusZone}
+        walletSkinIndex={walletSkinIndex}
+        walletBgIndex={walletBgIndex}
+        walletEffectRow={walletEffectRow}
+        walletEffectCol={walletEffectCol}
+        walletMusicRow={walletMusicRow}
+        walletMusicCol={walletMusicCol}
+        walletMoneySection={walletMoneySection}
+        walletFooterCol={walletFooterCol}
+        walletPreviewPulseKey={walletPreviewPulseKey}
+        walletToast={walletToast}
+        onWalletSelectSection={(sec) => {
+          soundManager.playMenuSelect();
+          walletSectionRef.current = sec;
+          setWalletSection(sec);
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+        }}
+        onWalletGridColsChange={(cols) => {
+          walletGridColsRef.current = Math.max(1, cols);
+        }}
+        onWalletSkinFocusIndexChange={(index) => {
+          soundManager.playMenuMove();
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+          walletSkinIndexRef.current = index;
+          setWalletSkinIndex(index);
+        }}
+        onWalletBgFocusIndexChange={(index) => {
+          soundManager.playMenuMove();
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+          walletBgIndexRef.current = index;
+          setWalletBgIndex(index);
+        }}
+        onWalletEffectFocusChange={(row, col) => {
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+          walletEffectRowRef.current = row;
+          setWalletEffectRow(row);
+          if (col !== undefined) {
+            walletEffectColRef.current = col;
+            setWalletEffectCol(col);
+          }
+        }}
+        onWalletMusicFocusChange={(row, col) => {
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+          walletMusicRowRef.current = row;
+          setWalletMusicRow(row);
+          if (col !== undefined) {
+            walletMusicColRef.current = col;
+            setWalletMusicCol(col);
+          }
+        }}
+        onWalletMoneySectionChange={(secIdx) => {
+          soundManager.playMenuMove();
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+          walletMoneySectionRef.current = secIdx;
+          setWalletMoneySection(secIdx);
+        }}
+        onWalletSpotlightPreview={() => {
+          soundManager.playMenuMove();
+          setWalletPreviewPulseKey((p) => p + 1);
+        }}
+      />
+
+      <GameOverlays
+        gameState={gameState}
+        gameMode={gameMode}
+        playerName={saveData.playerName}
+        activeLevelNumber={activeLevelNumber}
+        score={score}
+        highScore={highScore}
+        botScores={botScores}
+        activePowerUpHud={powerUpHud}
+        levelObjectiveHud={levelObjectiveHud}
+        abilityHud={abilityHud}
+        magnetBarRef={magnetBarRef}
+        shieldBarRef={shieldBarRef}
+        speedBarRef={speedBarRef}
+        ratBarRef={ratBarRef}
+        isAudioMuted={
+          settings.muted || (!settings.soundEnabled && !settings.musicEnabled)
+        }
+        isFullscreen={isFullscreen}
+        selectedSkinId={activeSkinIdForHud}
+        gameOverAnimationEnabled={settings.vfx.gameOverAnimation}
+        runSummary={runSummary}
+        pauseSelectedIndex={pauseSelectedIndex}
+        gameOverSelectedIndex={gameOverSelectedIndex}
+        onPauseSelectedIndex={setPauseSelectedIndex}
+        onGameOverSelectedIndex={setGameOverSelectedIndex}
+        onTogglePause={togglePause}
+        onResume={resumeGame}
+        onRestart={restartActiveMode}
+        onMainMenu={goToMainMenu}
+        onLevelSelect={goToLevelSelect}
+        onToggleMute={() =>
+          handleUpdateSettings({ muted: !settings.muted })
+        }
+        onToggleFullscreen={() => void toggleFullscreen()}
+        onHoverSound={() => soundManager.playMenuMove()}
+        achievementToast={achievementToast}
+      />
+
+      {pendingLaunch && (
+        <NamePromptModal
+          onConfirmName={handleConfirmPromptName}
+          onCancel={() => {
+            soundManager.playMenuSelect();
+            pendingLaunchRef.current = null;
+            setPendingLaunch(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

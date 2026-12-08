@@ -1,0 +1,1279 @@
+# MASTER IMPLEMENTATION PROMPT — SNAKE GAME SYSTEMS UPGRADE
+
+Inspect my entire existing Snake game project and implement the systems described below as one integrated upgrade. This is an extension of my existing browser game, not a new game.
+
+Implement the Level Progression System, Sound Effects Upgrade, Coin Economy, Cosmetic Shop, Rewards Hub, Daily Rewards, Multiplayer Achievements, Player Profile and Compact Gameplay Player Panel.
+
+Do not rebuild the game from scratch. Do not replace working systems unnecessarily. Preserve existing gameplay, UI, controls, game engine, bot AI, Multiplayer, Customizations, fullscreen behavior, save data and navigation.
+
+All features must be functional, connected to actual gameplay and persistent where specified.
+
+---
+
+# 1. CORE IMPLEMENTATION RULES
+
+Before modifying anything:
+
+- Inspect the existing project architecture, components, gameplay engine, menus, storage, keyboard manager, bots, audio, customization systems, multiplayer, levels, shop and existing UI.
+- Identify existing systems that can be reused.
+- Extend existing components instead of creating duplicate systems.
+- Keep existing visual style, dark theme, minimal UI and liquid-glass design.
+- Do not create fake functionality, placeholder buttons, mock gameplay, dummy rewards or static UI.
+- All buttons, selections, purchases, claims, settings, gameplay configurations and navigation must actually work.
+- Keep the game browser-based.
+- Use LocalStorage for persistent data without requiring a backend, database, paid server or API key.
+- Use a centralized and compatible save architecture where possible.
+- Ensure new save data is compatible with existing saved data.
+- Never unnecessarily reset existing progress.
+- Validate saved data and safely handle missing or corrupted values.
+- Do not break unrelated features while implementing any individual system.
+
+Implement everything in a modular, organized way so each system works together with the others.
+
+---
+
+# 2. EXISTING MULTIPLAYER MENU AND LEVEL MODE
+
+Extend the existing Multiplayer menu to contain:
+
+- PLAY WITH BOT
+- CREATE ROOM
+- LEVELS
+- BACK
+
+The existing Play with Bot and Create Room features must remain unchanged and functional.
+
+## Level Selection
+
+Create a dedicated Level Selection screen containing exactly 10 levels:
+
+- Level 1
+- Level 2
+- Level 3
+- Level 4
+- Level 5
+- Level 6
+- Level 7
+- Level 8
+- Level 9
+- Level 10
+
+Rules:
+
+- Level 1 is unlocked by default.
+- All other levels are initially locked.
+- Completing a level successfully unlocks the next level.
+- Previously unlocked levels remain unlocked.
+- Completed levels display a completion state.
+- Locked, unlocked and completed levels must be visually distinguishable.
+- Allow players to select unlocked levels.
+- Include a Back button returning to Multiplayer.
+
+## Level Configuration Screen
+
+Selecting an unlocked level must open its configuration screen, not start gameplay immediately.
+
+Each level must have its own independent configuration containing:
+
+- Bot count: 1, 2 or 3.
+- Bot difficulty: Easy, Normal or Hard.
+- Game speed: Slow, Normal or Fast.
+- Arena background selection.
+- Background music selection.
+- Player snake skin selection.
+- Bot skin selection, if supported.
+- Additional existing supported gameplay options.
+
+Include:
+
+- START LEVEL
+- RANDOMIZE ALL, where supported by the existing systems.
+- BACK
+
+The player must be able to configure each level individually.
+
+For example, Level 1 may have one Easy bot, Background 1, Music 1 and Normal speed, while Level 2 may have two Normal bots, Background 3, Music 5 and Fast speed.
+
+These are examples only, not fixed settings.
+
+Changing Level 1 settings must not affect any other level.
+
+Save each level's configuration independently and restore it when the player revisits the level.
+
+## Level Gameplay
+
+When START LEVEL is activated:
+
+- Start the actual existing Snake gameplay.
+- Load that level's saved configuration.
+- Apply the selected background and music.
+- Spawn the configured number of bots.
+- Apply the configured bot difficulty.
+- Apply the selected game speed.
+- Apply the selected player skin.
+- Apply bot skins if supported.
+- Apply all other configured settings.
+
+Do not create a separate gameplay engine for Levels.
+
+Reuse the existing Snake gameplay, bot systems, scoring, collision, food, game states and game-over systems.
+
+## Level Progression
+
+Create a functional 10-level progression system.
+
+- Level 1 starts unlocked.
+- Winning Level 1 unlocks Level 2.
+- Winning Level 2 unlocks Level 3.
+- Continue through Level 10.
+- Winning a level permanently unlocks the next level.
+- Losing allows the player to retry the current level.
+- Previously unlocked levels remain available.
+- Completed levels retain completion status.
+- Store each level's completion status and best score separately.
+
+Define a clear win condition for each level using existing gameplay systems where possible.
+
+Display the win condition before the match begins.
+
+## Level Victory and Game Over
+
+When a level is completed, show a victory screen containing:
+
+- Level completed.
+- Score earned.
+- Best score for that level.
+- Coins earned, if applicable.
+- NEXT LEVEL, if another level exists.
+- RETRY.
+- LEVEL SELECT.
+
+For Level 10, display a final completion screen instead of Next Level.
+
+When the player loses, use the existing Game Over screen with a functional RETRY option.
+
+## Level Save Data
+
+Persist:
+
+- Unlocked levels.
+- Completed levels.
+- Best scores per level.
+- Individual level configurations.
+- Background selections.
+- Music selections.
+- Bot settings.
+- Speed settings.
+- Skin selections.
+
+---
+
+# 3. SOUND EFFECTS SYSTEM — 20 DISTINCT EFFECTS
+
+Upgrade the existing sound effects collection.
+
+The game currently has 10 sound effects. Add 10 new sound effects, making 20 total.
+
+The new effects must sound genuinely different, not simply the same sound with different pitch, speed or volume.
+
+## Add These 10 New Sound Effects
+
+1. Digital Blip — Short, clean, futuristic electronic blip.
+2. Retro Arcade — Classic arcade-style retro electronic sound.
+3. Soft Bubble — Bubbly, liquid-like popping sound.
+4. Metallic Click — Crisp mechanical metallic click with short resonance.
+5. Deep Impact — Low-frequency, powerful but short impact sound.
+6. Glitch Zap — Sharp, irregular digital glitch sound.
+7. Crystal Chime — Delicate, bright crystalline ringing sound.
+8. Spring Bounce — Playful elastic bouncing sound with spring-like character.
+9. Whoosh Sweep — Smooth sweeping sound with a clear tonal movement.
+10. Electric Pulse — Rhythmic, energetic electronic pulse with a distinctive pattern.
+
+## Sound Design Requirements
+
+All 20 effects must have recognizable, genuinely different audible identities.
+
+- Do not reuse the same sound with slightly different pitch.
+- Do not make all sounds simple sine-wave beeps.
+- Use different audio textures: tonal, noise-based, metallic, organic, synthetic, percussive and rhythmic.
+- Vary attack, decay, sustain and release.
+- Vary rhythm, duration and frequency characteristics.
+- Avoid making all sounds equally short or sharp.
+- Ensure the sounds are distinguishable when played consecutively.
+- Make the effects appropriate for a modern arcade game.
+
+Use a proper audio synthesis or audio asset system.
+
+If using procedural audio, use different waveforms, envelopes, frequency movement, modulation, noise, rhythm and layered textures.
+
+## Sound Effects Customization UI
+
+Keep all 20 sound effects accessible inside the existing Effects customization section.
+
+- Display each sound's unique name.
+- Provide a preview button.
+- Allow sound selection.
+- Clearly indicate the currently selected effect.
+- Stop the previous preview when another preview starts.
+- Save the player's selection.
+- Connect the selected effect to its actual gameplay event or assigned effect.
+
+Do not change unrelated gameplay features or redesign the UI.
+
+---
+
+# 4. GLOBAL COIN ECONOMY
+
+Create a global, persistent coin wallet connected to Levels, Multiplayer Achievements, Daily Rewards and the Cosmetic Shop.
+
+The game has exactly three coin-earning sources:
+
+1. First-time Level Mode victory rewards.
+2. Multiplayer achievements.
+3. Daily login rewards.
+
+Do not award coins from any other source.
+
+Coins must not be earned from ordinary food collection, score, ordinary match participation, losses, daily missions, challenges or repeated rewarded level victories.
+
+All three reward sources must use the same global wallet.
+
+Track reward claims independently for each source.
+
+## Global Wallet
+
+Display the current coin balance where appropriate:
+
+- Main Menu.
+- Shop.
+- Rewards Hub.
+- Customizations, where appropriate.
+- Level Select, where appropriate.
+- Level Configuration screen, where appropriate.
+- Victory Reward screen.
+- Purchase confirmation.
+
+Use a consistent coin icon and balance display.
+
+The wallet must update immediately whenever coins are earned or spent.
+
+Avoid duplicated wallet systems or inconsistent balances across screens.
+
+---
+
+# 5. LEVEL COIN REWARDS
+
+Award coins for first-time successful completion of each level.
+
+Reward progression:
+
+- Level 1: 10 coins.
+- Level 2: 20 coins.
+- Level 3: 30 coins.
+- Level 4: 40 coins.
+- Level 5: 50 coins.
+- Level 6: 60 coins.
+- Level 7: 70 coins.
+- Level 8: 80 coins.
+- Level 9: 90 coins.
+- Level 10: 100 coins.
+
+Coins must be awarded only when the player genuinely wins and successfully completes the selected level.
+
+Do not award coins for:
+
+- Losing a level.
+- Restarting a level.
+- Exiting before winning.
+- Opening or previewing a level.
+- Changing level settings.
+- Replaying a level that has already claimed its reward.
+
+## First-Ever Level Victory Bonus
+
+Add an additional one-time bonus of 50 coins for the player's first-ever level victory.
+
+Rules:
+
+- The bonus is awarded on the first victory of any level.
+- The bonus is added on top of the regular level reward.
+- It does not matter which level the player wins first.
+- It must never be awarded again after it has been claimed.
+- Save the claim status permanently.
+
+Example:
+
+First Level 1 victory:
+
+- Level reward: 10 coins.
+- First victory bonus: 50 coins.
+- Total: 60 coins.
+
+First Level 5 victory:
+
+- Level reward: 50 coins.
+- First victory bonus: 50 coins.
+- Total: 100 coins.
+
+If the player has already received the first-ever bonus, subsequent first-time level victories receive only their respective level reward.
+
+## First-Completion-Only Rewards
+
+Track the reward claim status for every level independently.
+
+- Every level's regular reward can only be earned once.
+- Replaying levels remains available.
+- Replaying a level whose reward has already been claimed gives no duplicate reward.
+- Completion status and reward claim status must be tracked separately.
+
+## Victory Reward Presentation
+
+Integrate coin rewards into the existing Level Victory screen.
+
+Display:
+
+- Level completed.
+- Level reward.
+- First-ever victory bonus, if applicable.
+- Total coins earned in that victory.
+- Updated wallet balance.
+- Continue.
+- Replay, where supported.
+- Back to Level Select.
+
+Example:
+
+LEVEL 1 COMPLETED!
+
+Level Reward: +10 coins  
+First Victory Bonus: +50 coins
+
+TOTAL EARNED: +60 COINS
+
+Wallet Balance: 60 coins
+
+Use a polished animated reward presentation, such as a coin count-up, reward reveal and subtle celebration.
+
+If the player completes an already-rewarded level, clearly show that the regular reward has already been claimed and no duplicate coins were earned.
+
+Do not block replaying.
+
+---
+
+# 6. MULTIPLAYER ACHIEVEMENTS
+
+Create a fully functional multiplayer achievement system connected to the Rewards Hub and global wallet.
+
+Achievements must be unlocked through genuine gameplay progress.
+
+Preserve these achievement names and reward values:
+
+1. First Victory — 25 coins.
+2. Bot Hunter — 50 coins.
+3. Champion — 100 coins.
+4. Triple Threat — 40 coins.
+5. Level Rookie — 25 coins.
+6. Level Veteran — 75 coins.
+7. Level Master — 250 coins.
+8. Unstoppable — 75 coins.
+9. Perfect Victory — 50 coins.
+10. Grand Champion — 250 coins.
+
+## Achievement Requirements
+
+Use these progression conditions:
+
+- First Victory: Win your first eligible multiplayer match against bots.
+- Bot Hunter: Reach 5 eligible multiplayer victories.
+- Champion: Reach 10 eligible multiplayer victories.
+- Triple Threat: Win a match with 3 bots participating.
+- Level Rookie: Complete Level 1.
+- Level Veteran: Complete Level 5.
+- Level Master: Complete Level 10.
+- Unstoppable: Win 3 eligible matches consecutively.
+- Perfect Victory: Win an eligible match without collision.
+- Grand Champion: Complete all 10 multiplayer levels.
+
+Use the actual gameplay and progression data to determine achievement completion.
+
+Do not unlock achievements using fake progress or UI-only conditions.
+
+## Achievement Tracking
+
+Track:
+
+- Eligible match wins.
+- Cumulative eligible wins.
+- Consecutive wins.
+- Level completions.
+- Triple-threat victory condition.
+- Perfect victory condition.
+- Achievement unlock state.
+- Achievement claim state.
+
+Do not count abandoned, restarted, incomplete or duplicate matches as valid victories.
+
+## Achievement Rewards
+
+Achievements must be unlocked automatically when their conditions are genuinely met.
+
+However, coins must not be awarded automatically upon unlocking.
+
+The player must manually claim each unlocked achievement reward inside the Rewards Hub.
+
+Track each achievement reward independently and prevent duplicate claims.
+
+Achievements may overlap with level rewards if both systems independently qualify.
+
+For example, completing Level 10 can independently qualify for the Level 10 reward and Level Master achievement reward and Grand Champion if all requirements are fulfilled.
+
+Each must be tracked and claimed independently.
+
+---
+
+# 7. DAILY LOGIN REWARDS
+
+Create a 7-day daily login reward cycle connected to the global wallet and Rewards Hub.
+
+Daily reward availability must be checked automatically when the game website loads.
+
+Opening the website must NOT automatically add coins.
+
+The player must manually claim the daily reward inside the Rewards Hub.
+
+## Daily Reward Cycle
+
+- Day 1: 15 coins.
+- Day 2: 20 coins.
+- Day 3: 30 coins.
+- Day 4: 35 coins.
+- Day 5: 45 coins.
+- Day 6: 60 coins.
+- Day 7: 100 coins.
+
+<text weight="medium">Total for one complete 7-day cycle: 305 coins.</text>
+
+## Daily Reward Rules
+
+- Only one reward can be claimed per eligible calendar day.
+- Automatically check availability when the game website opens or loads.
+- The player manually claims the available reward.
+- After claiming, the next reward becomes available on the next eligible day.
+- If the player misses a day, do not reset the cycle.
+- Missed days pause the cycle rather than penalizing the player.
+- Do not grant multiple rewards for missed days.
+- After Day 7, restart the cycle at Day 1 on the next eligible day.
+- Do not automatically grant coins when the website opens.
+- Save the claim date and cycle position.
+- Prevent duplicate claims.
+
+Use the existing LocalStorage save system.
+
+## Daily Reward UI
+
+Inside the Rewards Hub, display all 7 reward days.
+
+Each day must clearly show its state:
+
+- Claimed.
+- Available.
+- Upcoming.
+
+Highlight the currently available reward.
+
+Include a Claim Daily Reward button when eligible.
+
+When the player claims:
+
+- Add the correct reward to the global wallet.
+- Save the claim date.
+- Save the cycle position.
+- Mark the reward as claimed.
+- Update the wallet immediately.
+- Show a reward animation.
+- Prevent further claims that day.
+
+When the player has already claimed today's reward, display the next reward availability information instead of another claim button.
+
+## Daily Availability Check on Website Load
+
+When the game website loads:
+
+1. Read the saved daily reward data.
+2. Compare the current date with the last claim date.
+3. Determine eligibility.
+4. Update the available reward state.
+5. Update the Rewards button notification indicator.
+6. Update the Rewards Hub data.
+
+Do not automatically claim or award coins during this check.
+
+---
+
+# 8. COSMETIC SHOP
+
+Connect the global wallet to the existing Shop or implement a compatible Shop screen using the existing game navigation.
+
+The Shop must allow players to spend coins on optional cosmetic items and cosmetic audio content.
+
+Categories:
+
+- Snake Skins.
+- Backgrounds.
+- Music.
+- Sound Packs, if supported.
+
+Reuse the existing skins, backgrounds, music and customization systems.
+
+Do not replace existing customization functionality.
+
+## Cosmetic Price Tiers
+
+Snake Skins:
+
+- Basic: 100 coins.
+- Rare: 250 coins.
+- Epic: 500 coins.
+- Legendary: 900 coins.
+
+Backgrounds:
+
+- Basic: 150 coins.
+- Premium: 400 coins.
+
+Music:
+
+- Basic: 200 coins.
+- Premium: 450 coins.
+
+Sound Packs:
+
+- 250 coins.
+
+Use these prices consistently.
+
+If the game has fewer cosmetics than the categories require, do not fabricate broken items or duplicate existing assets to fill the Shop.
+
+Organize existing purchasable assets and prepare the system for additional items later.
+
+Keep all existing default cosmetics that the player already owns free and accessible.
+
+## Shop Item UI
+
+Every purchasable item must have:
+
+- Item name.
+- Preview.
+- Category.
+- Price.
+- Ownership status.
+- Purchase button.
+- Equip button, when owned.
+- Equipped status.
+
+## Purchase Rules
+
+When purchasing:
+
+1. Check the current wallet balance.
+2. Check whether the item is already owned.
+3. Verify that the player has enough coins.
+4. Deduct the exact price.
+5. Save purchase and ownership status.
+6. Allow the player to equip the purchased item.
+7. Update the wallet immediately.
+8. Prevent duplicate purchases.
+9. Prevent negative wallet balances.
+10. Prevent purchases when the player has insufficient coins.
+11. Show a clear insufficient-funds message including required and current balance.
+
+Do not deduct coins when previewing an item.
+
+Do not charge again when equipping an already-owned item.
+
+## Cosmetic Equipping
+
+Once purchased:
+
+- Unlock the item permanently.
+- Allow the player to equip it.
+- Allow changing it later.
+- Save equipped items.
+- Apply the selected skin, background, music or sound pack to the appropriate gameplay and menus.
+- Do not charge for equipping or changing already-owned items.
+- Purchased cosmetics must be available in the existing Level Configuration system where applicable.
+
+Level-specific customization must not accidentally overwrite global customization settings.
+
+The Shop must not offer gameplay advantages.
+
+---
+
+# 9. REWARDS HUB — MAIN MENU
+
+Modify the existing Main Menu navigation.
+
+## Remove How to Play
+
+Completely remove the existing How to Play button from the Main Menu.
+
+Remove its button, navigation entry and associated Main Menu navigation slot.
+
+Do not leave an empty space.
+
+Do not break other Main Menu buttons or navigation.
+
+## Replace with Rewards
+
+In the exact position where How to Play previously existed, add a new button named:
+
+REWARDS
+
+The Rewards button must be fully functional and integrated into existing keyboard navigation.
+
+Do not create separate Daily Rewards and Achievements buttons on the Main Menu.
+
+Both systems must be accessible through this single Rewards button.
+
+## Rewards Hub Screen
+
+When the player selects Rewards, open one dedicated Rewards Hub screen.
+
+The screen should contain:
+
+- Daily Rewards.
+- Multiplayer Achievements.
+- Total Coins Earned.
+- Current Wallet Balance.
+- Available rewards to claim.
+- Claimed reward history or status.
+
+The Rewards Hub should provide an overview of both reward systems and allow direct claiming.
+
+Do not create separate Daily Rewards and Achievements navigation screens unless absolutely necessary.
+
+## Rewards Overview
+
+At the top of the Rewards Hub, display:
+
+- Current coin balance.
+- Daily reward availability.
+- Number of unlocked achievements.
+- Number of claimed achievements.
+- Total coins earned from reward systems.
+
+Use a clean, compact layout.
+
+The player should be able to see their progress without navigating away.
+
+If the content exceeds the viewport, use a suitable scrollable layout while preserving keyboard navigation.
+
+## Rewards Hub — Daily Rewards
+
+Display the 7-day daily reward cycle with claimed, available and upcoming states.
+
+Include the Claim button when eligible.
+
+The player must manually claim.
+
+## Rewards Hub — Achievements
+
+Display all multiplayer achievements.
+
+For each achievement, show:
+
+- Achievement name.
+- Description.
+- Reward amount.
+- Progress.
+- Locked, unlocked or claimed status.
+- Claim button when unlocked and unclaimed.
+
+The player manually claims achievement coins.
+
+Prevent duplicate claims.
+
+## Rewards History
+
+Show reward claim history or status, including appropriate records for:
+
+- Daily reward claims.
+- Level rewards.
+- First-ever level victory bonus.
+- Achievement reward claims.
+
+Use the existing reward records rather than inventing fake history.
+
+---
+
+# 10. MAIN MENU REWARDS NOTIFICATION
+
+The Main Menu Rewards button should display a subtle notification indicator when the player has a reward available to claim.
+
+Trigger the indicator when:
+
+- A daily reward is available.
+- An achievement reward is unlocked and unclaimed.
+
+The indicator must be based on actual saved reward states.
+
+Do not use aggressive popups.
+
+Do not automatically open the Rewards Hub.
+
+Do not automatically award coins.
+
+The indicator should update immediately after a reward is claimed.
+
+---
+
+# 11. PLAYER PROFILE
+
+Add a new Player Profile button to the existing Main Menu.
+
+The button must open a dedicated Player Profile screen.
+
+Use the existing dark, premium, minimal UI design and liquid-glass style.
+
+## Player Profile Screen
+
+The Player Profile screen must contain only:
+
+- Player Name.
+- Edit Name option.
+- Save button.
+- Back button.
+
+Do not add:
+
+- Avatar.
+- Profile picture.
+- Nickname system.
+- Player rank.
+- Account system.
+- Social features.
+- Unnecessary profile information.
+
+## Player Name
+
+Allow the player to enter their own player name.
+
+- Save the player name persistently using LocalStorage.
+- The name must remain saved when the browser is closed or refreshed.
+- Allow the player to edit the name whenever they want.
+- Validate the name.
+- Prevent empty names.
+- Apply reasonable character limits.
+- Prompt the player to set a name if no name exists before gameplay.
+- Do not require the player to enter a name repeatedly in every mode.
+- Use one globally shared player name across all game modes.
+
+Do not create separate player-name systems for Single Player, Multiplayer or Levels.
+
+---
+
+# 12. COMPACT PLAYER AND SCORE PANEL
+
+Create one small, clean and compact player list panel in the upper-right corner of the gameplay viewport.
+
+All active player names, bot names and their current scores must appear in this single panel.
+
+Example:
+
+PLAYER NAME — SCORE
+
+Bot 1 — SCORE  
+Bot 2 — SCORE  
+Bot 3 — SCORE
+
+This is an illustrative layout only. Use the actual active players and scores.
+
+## Panel Design
+
+- Position the panel in the upper-right corner.
+- Keep it small and compact.
+- Do not make it large or visually dominant.
+- Use a subtle dark translucent background or existing glass UI style.
+- Use clean, small, readable typography.
+- Keep spacing tight.
+- Avoid unnecessary borders, animations, decorations or large icons.
+- Do not obstruct the snake, food, obstacles or important gameplay.
+- Respect responsive layouts and different screen sizes.
+- Maintain consistent placement throughout gameplay.
+
+## Single Player
+
+- Display the saved player name.
+- Display the current player score.
+- Do not display inactive bots or unnecessary entries.
+
+## Play with Bot
+
+- Display the actual player name.
+- Display all participating bots, such as Bot 1, Bot 2 and Bot 3.
+- Display each participant's current score.
+- Update scores dynamically.
+
+## Levels Mode
+
+- Display the saved player name.
+- Display the participating bots for the current level.
+- Display live scores.
+- Support different bot counts depending on level configuration.
+
+## Multiplayer Rooms
+
+- Display actual players participating in the room.
+- Use the saved player name for the local player.
+- Use existing identities or names for other players where available.
+- Display scores dynamically if the mode supports scoring.
+- Do not replace existing room identification or multiplayer functionality.
+
+## Dynamic Player List
+
+Generate the player panel dynamically from actual game state.
+
+- Show only participating players and bots.
+- Never display fake, inactive or nonexistent players.
+- Update scores in real time.
+- Handle eliminated players according to existing match rules.
+- If live rankings are supported, optionally reorder entries based on score.
+- Clearly distinguish the local player from bots or other players.
+- Keep the panel consistent across game modes.
+
+Use the existing score system, bot system, room data, level configuration and player-name storage.
+
+Do not create duplicate systems.
+
+---
+
+# 13. KEYBOARD NAVIGATION AND FULLSCREEN
+
+All new menus and screens must integrate with the existing keyboard navigation system.
+
+Preserve the existing game-wide navigation behavior.
+
+- Up/Down: Navigate vertically through available buttons.
+- Left/Right: Navigate horizontally through selections or carousels where appropriate.
+- Enter: Activate the selected button.
+- Escape: Return to the previous screen or perform the existing pause/back action where appropriate.
+- Space: Preserve existing pause functionality.
+- Support keyboard navigation in Player Profile, Rewards Hub, Shop, Level Selection, Level Configuration and all applicable claim/purchase screens.
+- Support keyboard navigation and interaction with the player name input.
+- Ensure keyboard focus is visible.
+- Prevent browser scrolling when game navigation keys are used where appropriate.
+- Avoid creating conflicting keyboard event listeners.
+- Use the existing state-aware keyboard manager.
+
+Preserve existing fullscreen behavior:
+
+- In fullscreen, the actual mouse cursor must remain completely invisible, including after mouse movement.
+- Do not use a fake cursor.
+- Mouse hover must not change button opacity, brightness, background, selection, scale or border.
+- In fullscreen, mouse clicks must not activate menu buttons where the existing keyboard-only fullscreen rules apply.
+- Menus must remain keyboard navigable.
+- Escape, pause and fullscreen exit must continue to work correctly.
+- Restore the cursor when fullscreen exits.
+
+Do not break existing controls.
+
+---
+
+# 14. CENTRALIZED SAVE SYSTEM
+
+Extend the existing save system without wiping existing progress.
+
+Use LocalStorage and a structured, versioned save architecture.
+
+Persist all relevant systems:
+
+## Player Profile
+
+- Player name.
+
+## Level Progression
+
+- Unlocked levels.
+- Completed levels.
+- Best score per level.
+- Individual level configurations.
+- Level settings.
+- Skin selections.
+- Background selections.
+- Music selections.
+- Bot settings.
+- Speed settings.
+
+## Economy
+
+- Current wallet balance.
+- Total coins earned.
+- Level reward claim records.
+- First-ever victory bonus claim state.
+- Achievement reward claim records.
+- Daily reward claim records.
+- Reward transaction history.
+
+## Daily Rewards
+
+- Daily reward cycle position.
+- Last claim date.
+- Claim history.
+- Current availability.
+
+## Achievements
+
+- Achievement progress.
+- Achievement unlock status.
+- Achievement claim status.
+- Eligible victory counts.
+- Consecutive wins.
+- Level completion progress.
+- Relevant gameplay records.
+
+## Shop
+
+- Owned cosmetics.
+- Purchase history.
+- Equipped cosmetics.
+
+## Customizations
+
+- Equipped skin.
+- Equipped background.
+- Equipped music.
+- Equipped sound effect.
+- Equipped sound pack, if supported.
+
+Use a structured object rather than unrelated scattered storage keys wherever possible.
+
+Adapt the structure to the existing architecture if a better compatible system already exists.
+
+Use safe validation when loading data.
+
+If data is missing, create valid defaults.
+
+If data is corrupted, handle it gracefully without crashing the game.
+
+Persist data when:
+
+- The player refreshes the browser.
+- The player closes the browser.
+- The player returns later using the same browser and device.
+
+Do not require a server, account, database or API key.
+
+---
+
+# 15. CENTRALIZED REWARD TRANSACTION SYSTEM
+
+Create a centralized reward transaction system for all coin-earning sources.
+
+All coin claims must go through this system.
+
+The system must support only these sources:
+
+- First-time level completion rewards.
+- First-ever level victory bonus.
+- Multiplayer achievement rewards.
+- Daily login rewards.
+
+The system must validate the source, reward ID, amount, eligibility and claim status.
+
+## Validation Requirements
+
+- Validate the reward source.
+- Validate the reward ID.
+- Validate the reward amount against the predefined reward table.
+- Verify the reward is eligible.
+- Verify the reward has not already been claimed.
+- Calculate the correct reward.
+- Update the wallet safely.
+- Save the claim record.
+- Update total earned coins.
+- Prevent duplicate transactions.
+- Prevent repeated claims caused by multiple clicks, refreshes, duplicate victory callbacks or repeated events.
+- Keep the reward claim history.
+
+Do not trust the UI alone to prevent duplicate claims.
+
+Use centralized transaction logic and persistent claim records.
+
+Do not allow arbitrary reward amounts from UI actions.
+
+## Total Coins Earned
+
+Track the total coins earned through reward sources independently from the current wallet balance.
+
+Purchases must reduce the current wallet balance but must not reduce total coins earned.
+
+Total Coins Earned should reflect actual reward transactions, not the wallet balance.
+
+---
+
+# 16. ECONOMY RULES
+
+Coins can only be earned from:
+
+1. First-time Level Mode victory rewards.
+2. Multiplayer Achievements.
+3. Daily login rewards.
+
+Coins can only be spent on optional cosmetic items.
+
+Do not award coins for:
+
+- Food collection.
+- Ordinary scores.
+- Ordinary match participation.
+- Losses.
+- Repeated rewarded level victories.
+- Daily missions.
+- Daily challenges.
+- Settings.
+- Mode access.
+- Controls.
+- Pause or resume.
+- Restarting levels.
+- Basic/default cosmetics.
+- Basic gameplay functionality.
+
+Do not charge coins for:
+
+- Level access after unlocking.
+- Level configuration.
+- Game speed.
+- Bot difficulty.
+- Number of bots.
+- Keyboard controls.
+- Playing or replaying unlocked levels.
+- Equipping or changing owned cosmetics.
+
+The game must not become pay-to-win.
+
+---
+
+# 17. UI DESIGN AND INTEGRATION
+
+Follow the existing game's visual design, theme, layout, typography, navigation and animation style.
+
+Preserve the existing dark, premium, minimal and liquid-glass appearance.
+
+Do not rebuild existing menus.
+
+New screens should feel like part of the same game.
+
+Keep the UI compact and readable.
+
+Use smooth, subtle animations for:
+
+- Coin reward reveals.
+- Coin counting.
+- Achievement unlock feedback.
+- Daily reward claiming.
+- Shop purchase confirmation.
+- Menu transitions.
+- Selection feedback.
+
+Avoid excessive popups, large panels, unnecessary decorations and disruptive animations.
+
+The Compact Player Panel must remain small.
+
+The Rewards Hub should be organized and readable.
+
+The Player Profile should remain minimal.
+
+The Shop should be easy to navigate.
+
+The Level Configuration screen should be organized without becoming unnecessarily oversized.
+
+All buttons must work with existing keyboard navigation.
+
+Preserve fullscreen cursor behavior, pause controls, gameplay, Multiplayer, Customizations, keyboard navigation and existing menus.
+
+---
+
+# 18. TESTING AND VALIDATION
+
+Test the entire integrated system rather than only individual screens.
+
+## Levels
+
+- Level 1 is initially unlocked.
+- Other levels are locked initially.
+- Completing a level unlocks the next level.
+- Level settings are independent.
+- Level configurations persist.
+- Configurations actually affect gameplay.
+- Winning completes the level.
+- Losing allows retry.
+- Best scores persist.
+- Level 10 displays final completion.
+- Replaying previously unlocked levels works.
+
+## Level Rewards
+
+- First Level 1 victory awards 10 + 50 bonus coins.
+- First Level 2 victory awards 20 + 50 bonus coins if it is the first-ever victory.
+- First Level 10 victory awards 100 + 50 bonus coins if it is the first-ever victory.
+- The first-ever bonus can only be claimed once.
+- Each level reward can only be claimed once.
+- Replaying rewarded levels does not award duplicate coins.
+- Losing does not award coins.
+
+## Daily Rewards
+
+- Availability is checked when the website loads.
+- The correct daily reward is claimable.
+- The player must manually claim.
+- No automatic coins are awarded on website opening.
+- One reward can be claimed per eligible day.
+- Missed days do not reset the cycle.
+- Missed days do not award multiple coins.
+- Day 7 correctly returns to Day 1 on the next eligible day.
+- Claim history persists.
+- Duplicate claims are prevented.
+
+## Achievements
+
+- First Victory unlocks correctly.
+- Bot Hunter unlocks at 5 wins.
+- Champion unlocks at 10 wins.
+- Triple Threat unlocks correctly.
+- Level Rookie unlocks correctly.
+- Level Veteran unlocks correctly.
+- Level Master unlocks correctly.
+- Unstoppable unlocks correctly.
+- Perfect Victory unlocks correctly.
+- Grand Champion unlocks correctly.
+- Achievement progress persists.
+- Achievement rewards require manual claiming.
+- Duplicate claims are prevented.
+
+## Wallet and Shop
+
+- Wallet balance updates immediately.
+- Total Coins Earned tracks reward income.
+- Purchases deduct the correct price.
+- Already-owned items cannot be purchased again.
+- Equipping owned cosmetics costs no coins.
+- Insufficient funds prevent purchases.
+- Negative balances are impossible through normal game transactions.
+- Cosmetic ownership persists.
+- Purchases and equips persist.
+- Purchased items work in gameplay and applicable customization screens.
+- No gameplay advantages are sold.
+
+## Player Profile and Player Panel
+
+- Player name can be entered.
+- Empty names are prevented.
+- Name can be edited.
+- Name persists.
+- The name appears correctly in Single Player.
+- The name appears correctly in Play with Bot.
+- The name appears correctly in Levels.
+- The name appears correctly in Multiplayer Rooms where applicable.
+- The player panel displays only active participants.
+- Scores update dynamically.
+- Panel stays compact and in the same corner.
+
+## Keyboard and Fullscreen
+
+- Main Menu navigation works.
+- Rewards navigation works.
+- Player Profile navigation works.
+- Level navigation works.
+- Shop navigation works.
+- Customizations navigation works.
+- Claim buttons are navigable.
+- Purchase buttons are navigable.
+- Fullscreen cursor behavior is preserved.
+- Escape and pause behavior work.
+- No conflicting keyboard listeners are introduced.
+
+## Persistence
+
+- Refreshing preserves data.
+- Closing and reopening the browser preserves data.
+- Missing save data is handled safely.
+- Corrupted save data is handled safely.
+- Existing save data is not unnecessarily reset.
+- Reward transactions do not duplicate.
+
+## Sound Effects
+
+- All 20 effects are accessible.
+- All effects are distinguishable.
+- Preview works.
+- Previous preview stops when another starts.
+- Selection persists.
+- Selected effects are connected to actual gameplay.
+
+---
+
+# 19. FINAL IMPLEMENTATION INSTRUCTIONS
+
+Implement the complete integrated system in the existing codebase.
+
+Do not only create UI mockups.
+
+Do not create disconnected systems.
+
+Do not duplicate gameplay engines, score systems, wallets, save systems, player identities, reward systems or customization systems.
+
+Use existing architecture and connect all systems correctly.
+
+The final game must include:
+
+- Multiplayer menu with Levels.
+- 10-level progression.
+- Independent level configuration.
+- Level victory and progression.
+- 20 genuinely distinct sound effects.
+- Global coin wallet.
+- First-time level coin rewards.
+- First-ever victory bonus.
+- Multiplayer achievement system.
+- 7-day daily login reward cycle.
+- Centralized Rewards Hub.
+- Main Menu Rewards button replacing How to Play.
+- Cosmetic Shop connected to the wallet.
+- Persistent cosmetic ownership and equipping.
+- Minimal Player Profile with editable player name only.
+- Compact player and bot name/score panel in the upper-right corner of gameplay.
+- Integrated keyboard navigation and fullscreen behavior.
+- Persistent, compatible LocalStorage save system.
+- Centralized reward transaction validation.
+
+Do not remove, change or reinterpret the previously specified reward values, achievement rewards, daily reward values, shop prices, level progression rules or player profile requirements.
+
+Do not add daily missions, daily challenges or additional coin-earning sources.
+
+Prioritize correct functionality, compatibility, clean integration, persistence and testing over unnecessarily rewriting the existing game.
+
+Inspect, implement, integrate and test the entire system.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
