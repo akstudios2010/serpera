@@ -58,6 +58,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   selectedBackgroundId: DEFAULT_BACKGROUND_ID,
   selectedMusicTrackId: DEFAULT_MUSIC_TRACK_ID,
   selectedSoundEffectId: DEFAULT_SOUND_EFFECT_ID,
+  selectedClickEffectId: 'menu-blip',
   selectedSoundPackId: DEFAULT_SOUND_PACK_ID,
   sfxToggles: { ...DEFAULT_SFX_TOGGLES },
   vfx: { ...DEFAULT_VFX_SETTINGS },
@@ -103,6 +104,12 @@ export function sanitizeSettings(
   )
     ? parsed.selectedSoundEffectId
     : DEFAULT_SETTINGS.selectedSoundEffectId;
+
+  const selectedClickEffectId = isValidSoundEffectId(
+    parsed.selectedClickEffectId,
+  )
+    ? parsed.selectedClickEffectId
+    : DEFAULT_SETTINGS.selectedClickEffectId;
 
   const selectedSoundPackId = isValidSoundPackId(parsed.selectedSoundPackId)
     ? parsed.selectedSoundPackId
@@ -188,6 +195,7 @@ export function sanitizeSettings(
     selectedBackgroundId,
     selectedMusicTrackId,
     selectedSoundEffectId,
+    selectedClickEffectId,
     selectedSoundPackId,
     sfxToggles,
     vfx,

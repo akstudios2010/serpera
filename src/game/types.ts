@@ -33,14 +33,28 @@ export type BotDifficulty = 'easy' | 'normal' | 'hard';
 export type BackgroundThemeId =
   | 'dotted-dark'
   | 'midnight'
-  | 'cyber-grid'
-  | 'deep-space'
-  | 'aurora'
   | 'minimal-grey'
-  | 'neon-city'
+  | 'cyber-grid'
   | 'ocean-depth'
+  | 'forest-canopy'
+  | 'deep-space'
   | 'sunset'
-  | 'glass-world';
+  | 'crimson-forge'
+  | 'emerald-matrix'
+  | 'royal-amethyst'
+  | 'arctic-tundra'
+  | 'aurora'
+  | 'neon-city'
+  | 'glass-world'
+  | 'solar-eclipse'
+  | 'prism-horizon'
+  | 'velvet-nebula'
+  | 'shadow-veil'
+  | 'astral-cathedral'
+  | 'quantum-rift'
+  | 'imperial-obsidian'
+  | 'chrono-void'
+  | 'dragon-sanctum';
 
 export type MusicTrackId =
   | 'arcade-retro'
@@ -199,6 +213,7 @@ export interface GameSettings {
   selectedBackgroundId: BackgroundThemeId;
   selectedMusicTrackId: MusicTrackId;
   selectedSoundEffectId: SoundEffectId;
+  selectedClickEffectId?: SoundEffectId;
   selectedSoundPackId: SoundPackId;
   sfxToggles: SfxToggles;
   vfx: VisualEffectsSettings;
@@ -623,7 +638,13 @@ export interface RewardTransactionRecord {
 
 export interface ShopPurchaseRecord {
   itemId: string;
-  category: 'skins' | 'backgrounds' | 'music' | 'sound-packs';
+  category:
+    | 'skins'
+    | 'backgrounds'
+    | 'music'
+    | 'sound-packs'
+    | 'sound-effects'
+    | 'visual-effects';
   price: number;
   timestamp: number;
 }
@@ -669,6 +690,8 @@ export interface PlayerSaveDataV2 {
   ownedBackgrounds: BackgroundThemeId[];
   ownedMusic: MusicTrackId[];
   ownedSoundPacks: SoundPackId[];
+  ownedSoundEffects?: SoundEffectId[];
+  ownedVisualEffects?: ParticleVariationId[];
   purchaseHistory: ShopPurchaseRecord[];
   mysteryBoxes: MysteryBoxItem[];
   claimedMysteryMilestones: number[];

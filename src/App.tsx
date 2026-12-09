@@ -17,6 +17,7 @@ import {
 import { NamePromptModal } from './components/PlayerProfileScreen';
 import type { RewardsSubView } from './components/RewardsHubScreen';
 import {
+  SHOP_HUB_SECTIONS,
   SHOP_SKIN_CATEGORIES,
   type ShopFeedbackMessage,
 } from './components/ShopScreen';
@@ -52,6 +53,7 @@ import {
   claimAchievementReward,
   claimDailyReward,
   equipOwnedCosmetic,
+  isCosmeticOwned,
   loadSaveData,
   openMysteryBox,
   performSpinWheelReward,
@@ -99,20 +101,30 @@ import {
   type SnakeEffectTimers,
 } from './game/powerups';
 import {
+  ANIMATED_BACKGROUND_IDS,
   drawBackgroundSnakes,
   drawBackgroundTheme,
   drawBotMatch,
   drawPlayableGame,
 } from './game/renderer';
 import {
+  getBackgroundsByShopFilter,
+  getEffectsByShopFilter,
   getExclusiveLegendaryAbility,
+  getMusicByShopFilter,
   getSettingsRowLayout,
+  getShopItem,
   getShopSkinsByCategory,
   getSkinCategory,
   getSkinsByCategory,
   resolveEquippedSnakeAbilities,
+  type ShopBgFilterId,
   type ShopCatalogItem,
   type ShopCategory,
+  type ShopEffectCatalogEntry,
+  type ShopEffectFilterId,
+  type ShopMusicFilterId,
+  type ShopSectionId,
   type SkinCategoryId,
 } from './game/shopCatalog';
 import { getSkinById } from './game/skins';
@@ -144,11 +156,12 @@ import type {
 } from './game/types';
 import {
   cycleParticleStyleSetting,
+  filterWalletSkins,
   getWalletBackgroundsCatalog,
   getWalletEffectsRowDescriptor,
   getWalletMusicCatalog,
   getWalletSkinsCatalog,
-  stepWalletGridPosition,
+  stepSectionedWalletGrid,
   stepWalletTab,
   stepWalletVerticalList,
   WALLET_EFFECTS_TOTAL_ROWS,
@@ -159,6 +172,7 @@ import {
   WALLET_MUSIC_VOLUME_ROW,
   type WalletFocusZone,
   type WalletSectionId,
+  type WalletSkinFilter,
 } from './game/walletNav';
 
 const DEATH_ANIMATION_DURATION_SEC = 0.62;
@@ -251,12 +265,20 @@ export default function App() {
     name: string;
     rewardCoins: number;
   } | null>(null);
+  const [shopSection, setShopSection] = useState<ShopSectionId>('hub');
+  const [shopHubIndex, setShopHubIndex] = useState<number>(0);
   const [shopCategory, setShopCategory] = useState<SkinCategoryId>('normal');
+  const [shopBgFilter, setShopBgFilter] = useState<ShopBgFilterId>('normal');
+  const [shopMusicFilter, setShopMusicFilter] = useState<ShopMusicFilterId>('all');
+  const [shopEffectFilter, setShopEffectFilter] =
+    useState<ShopEffectFilterId>('sound');
   const [shopFocusRow, setShopFocusRow] = useState<number>(1);
   const [shopFocusCol, setShopFocusCol] = useState<0 | 1>(1);
-  const [shopPreviewSkinId, setShopPreviewSkinId] = useState<string | null>(
+  const [shopPreviewItemId, setShopPreviewItemId] = useState<string | null>(
     null,
   );
+  const [shopPreviewPulseKey, setShopPreviewPulseKey] = useState<number>(0);
+  const [shopLiveBgPeek, setShopLiveBgPeek] = useState<boolean>(false);
   const [shopFeedback, setShopFeedback] =
     useState<ShopFeedbackMessage | null>(null);
   const [profileFocusRow, setProfileFocusRow] = useState<number>(0);
@@ -281,6 +303,8 @@ export default function App() {
   const [walletSection, setWalletSection] = useState<WalletSectionId>('skins');
   const [walletFocusZone, setWalletFocusZone] =
     useState<WalletFocusZone>('content');
+  const [walletSkinFilter, setWalletSkinFilter] =
+    useState<WalletSkinFilter>('all');
   const [walletSkinIndex, setWalletSkinIndex] = useState<number>(0);
   const [walletBgIndex, setWalletBgIndex] = useState<number>(0);
   const [walletEffectRow, setWalletEffectRow] = useState<number>(0);
@@ -352,10 +376,16 @@ export default function App() {
   const customizationReturnStateRef = useRef<'title' | 'settings'>('title');
   const rewardsSubViewRef = useRef<RewardsSubView>(rewardsSubView);
   const rewardsFocusRowRef = useRef<number>(rewardsFocusRow);
+  const shopSectionRef = useRef<ShopSectionId>(shopSection);
+  const shopHubIndexRef = useRef<number>(shopHubIndex);
   const shopCategoryRef = useRef<SkinCategoryId>(shopCategory);
+  const shopBgFilterRef = useRef<ShopBgFilterId>(shopBgFilter);
+  const shopMusicFilterRef = useRef<ShopMusicFilterId>(shopMusicFilter);
+  const shopEffectFilterRef = useRef<ShopEffectFilterId>(shopEffectFilter);
   const shopFocusRowRef = useRef<number>(shopFocusRow);
   const shopFocusColRef = useRef<0 | 1>(shopFocusCol);
-  const shopPreviewSkinIdRef = useRef<string | null>(shopPreviewSkinId);
+  const shopPreviewItemIdRef = useRef<string | null>(shopPreviewItemId);
+  const shopLiveBgPeekRef = useRef<boolean>(shopLiveBgPeek);
   const profileFocusRowRef = useRef<number>(profileFocusRow);
   const levelSelectFocusIndexRef = useRef<number>(levelSelectFocusIndex);
   const activeConfigLevelNumberRef = useRef<number>(activeConfigLevelNumber);
@@ -374,6 +404,7 @@ export default function App() {
   const wasFullscreenRef = useRef<boolean>(false);
   const walletSectionRef = useRef<WalletSectionId>(walletSection);
   const walletFocusZoneRef = useRef<WalletFocusZone>(walletFocusZone);
+  const walletSkinFilterRef = useRef<WalletSkinFilter>(walletSkinFilter);
   const walletGridColsRef = useRef<number>(3);
   const walletSkinIndexRef = useRef<number>(walletSkinIndex);
   const walletBgIndexRef = useRef<number>(walletBgIndex);
@@ -631,7 +662,7 @@ export default function App() {
     [commitSaveData, showUnlockedAchievementToasts],
   );
 
-  // Smoothly scroll & clamp Settings & Bot Setup dialogs when navigating via Up/Down/W/S
+  // Clamp dynamic Settings row index cleanly if equipped power skin changes
   useEffect(() => {
     if (gameState !== 'settings') return;
     const layout = getSettingsRowLayout(
@@ -641,35 +672,8 @@ export default function App() {
     if (settingsFocusRow >= layout.totalRows) {
       settingsFocusRowRef.current = layout.backRow;
       setSettingsFocusRow(layout.backRow);
-      return;
-    }
-    if (settingsFocusRow === 0) {
-      const dialog = document.querySelector('[aria-labelledby="settings-heading"]');
-      if (dialog instanceof HTMLElement) {
-        dialog.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      return;
-    }
-    const rowEl = document.querySelector(`[data-settings-row="${settingsFocusRow}"]`);
-    if (rowEl instanceof HTMLElement) {
-      rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
   }, [gameState, saveData.ownedSkins, saveData.settings.selectedSkinId, settingsFocusRow]);
-
-  useEffect(() => {
-    if (gameState !== 'botsetup') return;
-    if (botSetupFocusRow === 0) {
-      const dialog = document.querySelector('[aria-labelledby="botsetup-heading"]');
-      if (dialog instanceof HTMLElement) {
-        dialog.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      return;
-    }
-    const rowEl = document.querySelector(`[data-botsetup-row="${botSetupFocusRow}"]`);
-    if (rowEl instanceof HTMLElement) {
-      rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-  }, [gameState, botSetupFocusRow]);
 
   // Unlock Web Audio safely on first user gesture (no autoplay violations)
   useEffect(() => {
@@ -809,6 +813,7 @@ export default function App() {
           ? activeLevelConfigRef.current.musicTrackId
           : saveData.settings.selectedMusicTrackId,
       selectedSoundEffectId: saveData.settings.selectedSoundEffectId,
+      selectedClickEffectId: saveData.settings.selectedClickEffectId,
       selectedSoundPackId: saveData.settings.selectedSoundPackId,
       sfxToggles: saveData.settings.sfxToggles,
     });
@@ -820,6 +825,7 @@ export default function App() {
       (gameState === 'customizations' &&
         customizationScreenMode === 'subpage' &&
         customizationCategory === 'music') ||
+      (gameState === 'shop' && shopSection === 'music') ||
       (gameState === 'wallet' && walletSection === 'musics');
 
     if (!inMusicPreviewableScreen && soundManager.getPreviewTrackId() !== null) {
@@ -829,11 +835,16 @@ export default function App() {
 
     const inSfxPreviewableScreen =
       gameState === 'customizations' ||
-      gameState === 'shop' ||
+      (gameState === 'shop' &&
+        (shopSection === 'effects' || shopSection === 'hub')) ||
       (gameState === 'wallet' && walletSection === 'effects');
 
     if (!inSfxPreviewableScreen) {
       soundManager.stopSfxPreview();
+    }
+
+    if (gameState !== 'shop' || shopSection !== 'backgrounds') {
+      setShopLiveBgPeek(false);
     }
 
     const isMenu =
@@ -876,6 +887,7 @@ export default function App() {
     gameMode,
     customizationScreenMode,
     customizationCategory,
+    shopSection,
     shopCategory,
     walletSection,
   ]);
@@ -963,8 +975,28 @@ export default function App() {
   }, [rewardsFocusRow]);
 
   useEffect(() => {
+    shopSectionRef.current = shopSection;
+  }, [shopSection]);
+
+  useEffect(() => {
+    shopHubIndexRef.current = shopHubIndex;
+  }, [shopHubIndex]);
+
+  useEffect(() => {
     shopCategoryRef.current = shopCategory;
   }, [shopCategory]);
+
+  useEffect(() => {
+    shopBgFilterRef.current = shopBgFilter;
+  }, [shopBgFilter]);
+
+  useEffect(() => {
+    shopMusicFilterRef.current = shopMusicFilter;
+  }, [shopMusicFilter]);
+
+  useEffect(() => {
+    shopEffectFilterRef.current = shopEffectFilter;
+  }, [shopEffectFilter]);
 
   useEffect(() => {
     shopFocusRowRef.current = shopFocusRow;
@@ -973,6 +1005,14 @@ export default function App() {
   useEffect(() => {
     shopFocusColRef.current = shopFocusCol;
   }, [shopFocusCol]);
+
+  useEffect(() => {
+    shopPreviewItemIdRef.current = shopPreviewItemId;
+  }, [shopPreviewItemId]);
+
+  useEffect(() => {
+    shopLiveBgPeekRef.current = shopLiveBgPeek;
+  }, [shopLiveBgPeek]);
 
   useEffect(() => {
     profileFocusRowRef.current = profileFocusRow;
@@ -993,6 +1033,10 @@ export default function App() {
   useEffect(() => {
     walletFocusZoneRef.current = walletFocusZone;
   }, [walletFocusZone]);
+
+  useEffect(() => {
+    walletSkinFilterRef.current = walletSkinFilter;
+  }, [walletSkinFilter]);
 
   useEffect(() => {
     walletSkinIndexRef.current = walletSkinIndex;
@@ -1083,6 +1127,9 @@ export default function App() {
       skinCarouselIndex: skinCarouselIndexRef.current,
       levelSelectFocusIndex: levelSelectFocusIndexRef.current,
       liveBgPeek: liveBgPeekRef.current,
+      shopSection: shopSectionRef.current,
+      shopPreviewItemId: shopPreviewItemIdRef.current,
+      shopLiveBgPeek: shopLiveBgPeekRef.current,
       powerUpHud: powerUpHudRef.current,
       settings: settingsRef.current,
       ownedSkins: saveDataRef.current.ownedSkins,
@@ -1625,16 +1672,161 @@ export default function App() {
   );
 
   // Shop Actions
-  const handleShopPreviewItem = useCallback(
-    (item: ShopCatalogItem) => {
-      if (item.category === 'skins') {
+  const resolveDefaultShopItemId = useCallback(
+    (
+      targetSection: Exclude<ShopSectionId, 'hub'>,
+      opts?: {
+        skinCategory?: SkinCategoryId;
+        bgFilter?: ShopBgFilterId;
+        musicFilter?: ShopMusicFilterId;
+        effectFilter?: ShopEffectFilterId;
+      },
+    ): string | null => {
+      const curSettings = settingsRef.current;
+      if (targetSection === 'snakes') {
+        const list = getShopSkinsByCategory(
+          opts?.skinCategory ?? shopCategoryRef.current,
+        );
+        return (
+          list.find((it) => it.id === curSettings.selectedSkinId)?.id ??
+          list[0]?.id ??
+          null
+        );
+      }
+      if (targetSection === 'backgrounds') {
+        const list = getBackgroundsByShopFilter(
+          opts?.bgFilter ?? shopBgFilterRef.current,
+        );
+        return (
+          list.find((bg) => bg.id === curSettings.selectedBackgroundId)?.id ??
+          list[0]?.id ??
+          null
+        );
+      }
+      if (targetSection === 'music') {
+        const list = getMusicByShopFilter(
+          opts?.musicFilter ?? shopMusicFilterRef.current,
+        );
+        return (
+          list.find((m) => m.id === curSettings.selectedMusicTrackId)?.id ??
+          list[0]?.id ??
+          null
+        );
+      }
+      const list = getEffectsByShopFilter(
+        opts?.effectFilter ?? shopEffectFilterRef.current,
+      );
+      return (
+        list.find(
+          (fx) =>
+            fx.id === curSettings.selectedSoundEffectId ||
+            fx.id === (curSettings.selectedClickEffectId ?? 'menu-blip') ||
+            fx.id === (curSettings.vfx.eatParticleStyle ?? 'auto') ||
+            fx.id === curSettings.selectedSoundPackId,
+        )?.id ??
+        list[0]?.id ??
+        null
+      );
+    },
+    [],
+  );
+
+  const openShopSection = useCallback(
+    (nextSection: ShopSectionId) => {
+      soundManager.playMenuSelect();
+      if (nextSection !== 'music' && soundManager.getPreviewTrackId() !== null) {
+        soundManager.stopPreviewTrack();
+        setPreviewingTrackId(null);
+      }
+      if (nextSection !== 'effects') {
+        soundManager.stopSfxPreview();
+      }
+      shopLiveBgPeekRef.current = false;
+      setShopLiveBgPeek(false);
+      setShopFeedback(null);
+
+      if (nextSection === 'hub') {
+        shopSectionRef.current = 'hub';
+        setShopSection('hub');
+        return;
+      }
+
+      const hubIdx = SHOP_HUB_SECTIONS.findIndex((s) => s.id === nextSection);
+      if (hubIdx >= 0) {
+        shopHubIndexRef.current = hubIdx;
+        setShopHubIndex(hubIdx);
+      }
+
+      const initialId = resolveDefaultShopItemId(nextSection);
+      shopSectionRef.current = nextSection;
+      setShopSection(nextSection);
+      shopPreviewItemIdRef.current = initialId;
+      setShopPreviewItemId(initialId);
+      shopFocusRowRef.current = 1;
+      setShopFocusRow(1);
+      shopFocusColRef.current = 0;
+      setShopFocusCol(0);
+    },
+    [resolveDefaultShopItemId],
+  );
+
+  const handleShopBack = useCallback(() => {
+    soundManager.playMenuSelect();
+    if (shopSectionRef.current === 'backgrounds' && shopLiveBgPeekRef.current) {
+      shopLiveBgPeekRef.current = false;
+      setShopLiveBgPeek(false);
+      return;
+    }
+    if (soundManager.getPreviewTrackId() !== null) {
+      soundManager.stopPreviewTrack();
+      setPreviewingTrackId(null);
+    }
+    soundManager.stopSfxPreview();
+    if (shopSectionRef.current !== 'hub') {
+      const idx = SHOP_HUB_SECTIONS.findIndex(
+        (s) => s.id === shopSectionRef.current,
+      );
+      if (idx >= 0) {
+        shopHubIndexRef.current = idx;
+        setShopHubIndex(idx);
+      }
+      shopLiveBgPeekRef.current = false;
+      setShopLiveBgPeek(false);
+      shopSectionRef.current = 'hub';
+      setShopSection('hub');
+      setShopFeedback(null);
+      return;
+    }
+    setGameState('title');
+  }, []);
+
+  const handleShopPreviewEffect = useCallback(
+    (entry: ShopEffectCatalogEntry) => {
+      setShopPreviewPulseKey((p) => p + 1);
+      if (entry.soundEffect) {
+        soundManager.previewSoundEffect(entry.soundEffect.id);
+      } else if (entry.soundPack) {
+        const packSfxMap: Record<SoundPackId, SoundEffectId> = {
+          'standard-arcade': 'classic-eat',
+          'futuristic-synth': 'digital-blip',
+          'tactile-bounce': 'soft-bubble',
+          'impact-retro': 'retro-arcade',
+        };
+        soundManager.previewSoundEffect(
+          packSfxMap[entry.soundPack.id] ?? 'classic-eat',
+        );
+      } else if (entry.visualEffect) {
         soundManager.playMenuMove();
-        shopPreviewSkinIdRef.current = item.id;
-        setShopPreviewSkinId(item.id);
       }
     },
     [],
   );
+
+  const handleShopPreviewItem = useCallback((item: ShopCatalogItem) => {
+    soundManager.playMenuMove();
+    shopPreviewItemIdRef.current = item.id;
+    setShopPreviewItemId(item.id);
+  }, []);
 
   const handleShopBuyItem = useCallback(
     (item: ShopCatalogItem) => {
@@ -1668,7 +1860,7 @@ export default function App() {
           ? `Purchased ${item.name} (${item.price.toLocaleString()} coins)! Exclusive "${exclusiveLeg.name}" activates automatically when equipped.`
           : unlockedAbilityName
             ? `Purchased ${item.name} (${item.price.toLocaleString()} coins)! Permanently unlocked ${unlockedAbilityName} (toggle anytime in Settings).`
-            : `Purchased ${item.name} for ${item.price.toLocaleString()} coins. Click Equip to wear it.`,
+            : `Purchased ${item.name} for ${item.price.toLocaleString()} coins. Click Equip to apply.`,
       });
     },
     [commitSaveData],
@@ -1690,6 +1882,13 @@ export default function App() {
       }
       commitSaveData(() => res.save);
       soundManager.playMenuSelect();
+      if (
+        item.category === 'sound-effects' ||
+        item.category === 'visual-effects' ||
+        item.category === 'sound-packs'
+      ) {
+        setShopPreviewPulseKey((p) => p + 1);
+      }
       setShopFeedback({
         type: 'success',
         text: `Equipped ${item.name}.`,
@@ -2031,6 +2230,8 @@ export default function App() {
           setWalletSection('skins');
           walletFocusZoneRef.current = 'content';
           setWalletFocusZone('content');
+          walletSkinFilterRef.current = 'all';
+          setWalletSkinFilter('all');
           walletSkinIndexRef.current = 0;
           setWalletSkinIndex(0);
           walletBgIndexRef.current = 0;
@@ -2060,20 +2261,13 @@ export default function App() {
           setGameState('rewards');
           break;
         case 'shop': {
-          const defaultItems = getShopSkinsByCategory('normal');
-          const equippedMatch = defaultItems.find(
-            (it) => it.id === settingsRef.current.selectedSkinId,
-          );
-          const initialId = equippedMatch?.id ?? defaultItems[0]?.id ?? null;
-          shopCategoryRef.current = 'normal';
-          setShopCategory('normal');
+          shopSectionRef.current = 'hub';
+          setShopSection('hub');
+          shopHubIndexRef.current = 0;
+          setShopHubIndex(0);
+          shopLiveBgPeekRef.current = false;
+          setShopLiveBgPeek(false);
           setShopFeedback(null);
-          shopPreviewSkinIdRef.current = initialId;
-          setShopPreviewSkinId(initialId);
-          shopFocusRowRef.current = 1;
-          setShopFocusRow(1);
-          shopFocusColRef.current = 0;
-          setShopFocusCol(0);
           setGameState('shop');
           break;
         }
@@ -2226,7 +2420,7 @@ export default function App() {
         state === 'levelconfig' ||
         state === 'wallet' ||
         state === 'rewards' ||
-        state === 'shop' ||
+        (state === 'shop' && !shopLiveBgPeekRef.current) ||
         state === 'profile' ||
         (state === 'customizations' && !liveBgPeekRef.current) ||
         state === 'skins' ||
@@ -3194,17 +3388,19 @@ export default function App() {
         customizationCategoryRef.current === 'backgrounds'
           ? (BACKGROUND_THEMES[bgCarouselIndexRef.current]?.id ??
             currentSettings.selectedBackgroundId)
-          : levelCfg
-            ? levelCfg.backgroundId
-            : currentSettings.selectedBackgroundId;
+          : state === 'shop' && shopSectionRef.current === 'backgrounds'
+            ? ((shopPreviewItemIdRef.current as BackgroundThemeId | null) ??
+              currentSettings.selectedBackgroundId)
+            : levelCfg
+              ? levelCfg.backgroundId
+              : currentSettings.selectedBackgroundId;
 
       const isFrozenOverlay =
         (state === 'paused' ||
           state === 'gameover' ||
           state === 'levelvictory') &&
         bgOpacityRef.current <= 0.01 &&
-        activeBackgroundId !== 'aurora' &&
-        activeBackgroundId !== 'ocean-depth';
+        !ANIMATED_BACKGROUND_IDS.has(activeBackgroundId);
       const frozenKey = isFrozenOverlay
         ? `${state}:${mode}:${width}x${height}:${effectiveSkinId}:${activeBackgroundId}:${snakeStateRef.current?.score ?? botMatchRef.current?.snakes[0]?.score ?? 0}`
         : '';
@@ -3214,7 +3410,7 @@ export default function App() {
         state === 'levels' ||
         state === 'levelconfig' ||
         state === 'rewards' ||
-        state === 'shop' ||
+        (state === 'shop' && !shopLiveBgPeekRef.current) ||
         state === 'profile' ||
         state === 'settings' ||
         state === 'botsetup' ||
@@ -3272,6 +3468,7 @@ export default function App() {
               width,
               height,
               bgOpacityRef.current,
+              activeBackgroundId === 'shadow-veil',
             );
           }
 
@@ -3291,6 +3488,7 @@ export default function App() {
                 Boolean(playerAbilities.eternalShield),
                 Boolean(playerAbilities.infiniteShield),
                 Boolean(playerAbilities.infiniteMagnet),
+                activeBackgroundId,
               );
             } else if (
               (mode === 'bots' || mode === 'level') &&
@@ -3310,6 +3508,7 @@ export default function App() {
                 Boolean(playerAbilities.eternalShield),
                 Boolean(playerAbilities.infiniteShield),
                 Boolean(playerAbilities.infiniteMagnet),
+                activeBackgroundId,
               );
             }
           }
@@ -3345,6 +3544,30 @@ export default function App() {
       if (code === 'ArrowLeft' || k === 'a') return 'LEFT';
       if (code === 'ArrowRight' || k === 'd') return 'RIGHT';
       return null;
+    };
+
+    const SCROLLABLE_REPEAT_STATES = new Set<GameState>([
+      'wallet',
+      'rewards',
+      'shop',
+      'customizations',
+      'skins',
+      'settings',
+    ]);
+    let heldRepeatCode: string | null = null;
+    let heldRepeatDelayTimer: number | null = null;
+    let heldRepeatInterval: number | null = null;
+
+    const clearHeldRepeat = () => {
+      heldRepeatCode = null;
+      if (heldRepeatDelayTimer !== null) {
+        window.clearTimeout(heldRepeatDelayTimer);
+        heldRepeatDelayTimer = null;
+      }
+      if (heldRepeatInterval !== null) {
+        window.clearInterval(heldRepeatInterval);
+        heldRepeatInterval = null;
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -3384,6 +3607,56 @@ export default function App() {
         }
       }
 
+      const keyLower = e.key.toLowerCase();
+      const isMenuNavKey =
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        keyLower === 'w' ||
+        keyLower === 's' ||
+        keyLower === 'a' ||
+        keyLower === 'd';
+
+      const isSyntheticHold = Boolean(
+        (e as unknown as { __syntheticHold?: boolean }).__syntheticHold,
+      );
+
+      if (SCROLLABLE_REPEAT_STATES.has(state) && isMenuNavKey) {
+        if (!isSyntheticHold) {
+          e.preventDefault();
+          if (e.repeat) return;
+          if (heldRepeatCode !== e.code) {
+            clearHeldRepeat();
+            heldRepeatCode = e.code;
+            const heldKey = e.key;
+            const heldCode = e.code;
+            const startedState = state;
+            heldRepeatDelayTimer = window.setTimeout(() => {
+              heldRepeatInterval = window.setInterval(() => {
+                if (
+                  gameStateRef.current !== startedState ||
+                  !SCROLLABLE_REPEAT_STATES.has(gameStateRef.current)
+                ) {
+                  clearHeldRepeat();
+                  return;
+                }
+                handleKeyDown({
+                  code: heldCode,
+                  key: heldKey,
+                  repeat: false,
+                  preventDefault: () => {},
+                  target: document.body,
+                  __syntheticHold: true,
+                } as unknown as KeyboardEvent);
+              }, 95);
+            }, 300);
+          }
+        }
+      } else if (!isSyntheticHold) {
+        clearHeldRepeat();
+      }
+
       if (
         e.code === 'Space' ||
         e.code === 'ArrowUp' ||
@@ -3404,7 +3677,7 @@ export default function App() {
           togglePause();
           return;
         }
-        if (state === 'wallet') {
+        if (state === 'wallet' || state === 'shop') {
           e.preventDefault();
         } else {
           return;
@@ -3629,9 +3902,8 @@ export default function App() {
         return;
       }
 
-      // Wallet Controls (5 separate tabs + full keyboard navigation)
+      // Wallet Controls (5 separate tabs + smooth W/S & Up/Down keyboard navigation)
       if (state === 'wallet') {
-        if (e.repeat) return;
         const k = e.key.toLowerCase();
         const isLeft = e.code === 'ArrowLeft' || k === 'a';
         const isRight = e.code === 'ArrowRight' || k === 'd';
@@ -3639,6 +3911,7 @@ export default function App() {
         const isDown = e.code === 'ArrowDown' || k === 's';
         const isEnter = e.code === 'Enter';
         const isSpace = e.code === 'Space';
+        if (e.repeat) return;
 
         if (e.code === 'Escape') {
           soundManager.playMenuSelect();
@@ -3712,15 +3985,27 @@ export default function App() {
         // Content zone navigation tailored to the active section
         if (section === 'skins') {
           const catalog = getWalletSkinsCatalog(saveDataRef.current);
+          const filtered = filterWalletSkins(catalog, walletSkinFilterRef.current);
+          const unlockedIndices = filtered
+            .filter(({ entry }) => entry.unlocked)
+            .map(({ catalogIdx }) => catalogIdx);
+          const lockedIndices = filtered
+            .filter(({ entry }) => !entry.unlocked)
+            .map(({ catalogIdx }) => catalogIdx);
           if (isLeft || isRight || isUp || isDown) {
-            soundManager.playMenuMove();
             const dir = isLeft ? 'left' : isRight ? 'right' : isUp ? 'up' : 'down';
-            const stepped = stepWalletGridPosition(
+            const stepped = stepSectionedWalletGrid(
               walletSkinIndexRef.current,
-              catalog.length,
+              [unlockedIndices, lockedIndices],
               walletGridColsRef.current,
               dir,
             );
+            if (
+              stepped.zone !== walletFocusZoneRef.current ||
+              stepped.index !== walletSkinIndexRef.current
+            ) {
+              soundManager.playMenuMove();
+            }
             walletSkinIndexRef.current = stepped.index;
             setWalletSkinIndex(stepped.index);
             if (stepped.zone !== 'content') {
@@ -3739,15 +4024,26 @@ export default function App() {
 
         if (section === 'backgrounds') {
           const catalog = getWalletBackgroundsCatalog(saveDataRef.current);
+          const unlockedIndices = catalog
+            .map((entry, idx) => (entry.unlocked ? idx : -1))
+            .filter((idx) => idx >= 0);
+          const lockedIndices = catalog
+            .map((entry, idx) => (!entry.unlocked ? idx : -1))
+            .filter((idx) => idx >= 0);
           if (isLeft || isRight || isUp || isDown) {
-            soundManager.playMenuMove();
             const dir = isLeft ? 'left' : isRight ? 'right' : isUp ? 'up' : 'down';
-            const stepped = stepWalletGridPosition(
+            const stepped = stepSectionedWalletGrid(
               walletBgIndexRef.current,
-              catalog.length,
+              [unlockedIndices, lockedIndices],
               walletGridColsRef.current,
               dir,
             );
+            if (
+              stepped.zone !== walletFocusZoneRef.current ||
+              stepped.index !== walletBgIndexRef.current
+            ) {
+              soundManager.playMenuMove();
+            }
             walletBgIndexRef.current = stepped.index;
             setWalletBgIndex(stepped.index);
             if (stepped.zone !== 'content') {
@@ -4022,7 +4318,7 @@ export default function App() {
         return;
       }
 
-      // Rewards Hub Controls (dedicated subviews: hub | daily | achievements | spin | mystery)
+      // Rewards Hub Controls (dedicated subviews + smooth W/S & Up/Down scrolling)
       if (state === 'rewards') {
         if (e.repeat) return;
         const k = e.key.toLowerCase();
@@ -4061,16 +4357,51 @@ export default function App() {
                 ? unopenedBoxes.length + 1
                 : 1 + ACHIEVEMENTS_CATALOG.length;
 
+        const isAch2Col =
+          sub === 'achievements' &&
+          typeof window !== 'undefined' &&
+          window.innerWidth >= 768;
+
         if (e.code === 'ArrowUp' || k === 'w') {
-          soundManager.playMenuMove();
-          const next = (rewardsFocusRowRef.current - 1 + totalRows) % totalRows;
+          const cur = rewardsFocusRowRef.current;
+          const next = isAch2Col
+            ? cur === ACHIEVEMENTS_CATALOG.length
+              ? Math.max(0, ACHIEVEMENTS_CATALOG.length - 2)
+              : cur >= 2
+                ? cur - 2
+                : cur
+            : Math.max(0, cur - 1);
+          if (next !== cur) soundManager.playMenuMove();
           rewardsFocusRowRef.current = next;
           setRewardsFocusRow(next);
         } else if (e.code === 'ArrowDown' || k === 's') {
-          soundManager.playMenuMove();
-          const next = (rewardsFocusRowRef.current + 1) % totalRows;
+          const cur = rewardsFocusRowRef.current;
+          const next = isAch2Col
+            ? cur === ACHIEVEMENTS_CATALOG.length
+              ? cur
+              : cur + 2 < ACHIEVEMENTS_CATALOG.length
+                ? cur + 2
+                : ACHIEVEMENTS_CATALOG.length
+            : Math.min(totalRows - 1, cur + 1);
+          if (next !== cur) soundManager.playMenuMove();
           rewardsFocusRowRef.current = next;
           setRewardsFocusRow(next);
+        } else if (
+          isAch2Col &&
+          (e.code === 'ArrowLeft' ||
+            k === 'a' ||
+            e.code === 'ArrowRight' ||
+            k === 'd')
+        ) {
+          const cur = rewardsFocusRowRef.current;
+          if (cur < ACHIEVEMENTS_CATALOG.length) {
+            const pair = cur ^ 1;
+            if (pair < ACHIEVEMENTS_CATALOG.length) {
+              soundManager.playMenuMove();
+              rewardsFocusRowRef.current = pair;
+              setRewardsFocusRow(pair);
+            }
+          }
         } else if (e.code === 'Enter') {
           const r = rewardsFocusRowRef.current;
           if (sub === 'hub') {
@@ -4152,89 +4483,242 @@ export default function App() {
         return;
       }
 
-      // Shop Controls (Restored 3-row Skins UI: 0 = Tabs, 1 = Carousel, 2 = Buy/Equip & Back)
+      // Shop Controls (Hub + 4 Unified Sections: Snakes | Backgrounds | Musics | Effects)
       if (state === 'shop') {
+        if (e.repeat) return;
         const k = e.key.toLowerCase();
-        const isVertKey =
-          e.code === 'ArrowUp' ||
-          k === 'w' ||
-          e.code === 'ArrowDown' ||
-          k === 's';
-        if (e.repeat && !isVertKey) return;
+        const isUp = e.code === 'ArrowUp' || k === 'w';
+        const isDown = e.code === 'ArrowDown' || k === 's';
+        const isLeft = e.code === 'ArrowLeft' || k === 'a';
+        const isRight = e.code === 'ArrowRight' || k === 'd';
 
-        const items = getShopSkinsByCategory(shopCategoryRef.current);
+        const sec = shopSectionRef.current;
+
+        if (e.code === 'Escape') {
+          handleShopBack();
+          return;
+        }
+
+        // Hub view: 4 category buttons + Back
+        if (sec === 'hub') {
+          const totalHubRows = SHOP_HUB_SECTIONS.length + 1;
+          if (isUp) {
+            const next = Math.max(0, shopHubIndexRef.current - 1);
+            if (next !== shopHubIndexRef.current) soundManager.playMenuMove();
+            shopHubIndexRef.current = next;
+            setShopHubIndex(next);
+          } else if (isDown) {
+            const next = Math.min(totalHubRows - 1, shopHubIndexRef.current + 1);
+            if (next !== shopHubIndexRef.current) soundManager.playMenuMove();
+            shopHubIndexRef.current = next;
+            setShopHubIndex(next);
+          } else if (e.code === 'Enter' || e.code === 'Space') {
+            const target = SHOP_HUB_SECTIONS[shopHubIndexRef.current];
+            if (target) {
+              openShopSection(target.id);
+            } else {
+              handleShopBack();
+            }
+          }
+          return;
+        }
+
+        // Resolve active filtered item list & ShopCatalogItem helper for the open sub-section
+        type ResolvedShopEntry = {
+          id: string;
+          shopItem: ShopCatalogItem;
+          effectEntry?: ShopEffectCatalogEntry;
+        };
+
+        const resolveSectionEntries = (): ResolvedShopEntry[] => {
+          if (sec === 'snakes') {
+            return getShopSkinsByCategory(shopCategoryRef.current).map((item) => ({
+              id: item.id,
+              shopItem: item,
+            }));
+          }
+          if (sec === 'backgrounds') {
+            return getBackgroundsByShopFilter(shopBgFilterRef.current).flatMap(
+              (bg) => {
+                const item = getShopItem('backgrounds', bg.id);
+                return item ? [{ id: bg.id, shopItem: item }] : [];
+              },
+            );
+          }
+          if (sec === 'music') {
+            return getMusicByShopFilter(shopMusicFilterRef.current).flatMap(
+              (track) => {
+                const item = getShopItem('music', track.id);
+                return item ? [{ id: track.id, shopItem: item }] : [];
+              },
+            );
+          }
+          return getEffectsByShopFilter(shopEffectFilterRef.current).flatMap(
+            (effectEntry) => {
+              const item = getShopItem(effectEntry.category, effectEntry.id);
+              return item
+                ? [{ id: effectEntry.id, shopItem: item, effectEntry }]
+                : [];
+            },
+          );
+        };
+
+        const entries = resolveSectionEntries();
+        const getCurrentEntryIndex = () => {
+          if (entries.length === 0) return 0;
+          const curId = shopPreviewItemIdRef.current;
+          if (curId) {
+            const idx = entries.findIndex((it) => it.id === curId);
+            if (idx >= 0) return idx;
+          }
+          return 0;
+        };
+
+        // Live Arena Background Peek Bar active
+        if (sec === 'backgrounds' && shopLiveBgPeekRef.current) {
+          if (isLeft || isRight) {
+            if (entries.length > 0) {
+              const delta = isRight ? 1 : -1;
+              const nextIdx =
+                (getCurrentEntryIndex() + delta + entries.length) %
+                entries.length;
+              const nextEntry = entries[nextIdx];
+              if (nextEntry) {
+                handleShopPreviewItem(nextEntry.shopItem);
+              }
+            }
+          } else if (e.code === 'Space') {
+            soundManager.playMenuSelect();
+            shopLiveBgPeekRef.current = false;
+            setShopLiveBgPeek(false);
+          } else if (e.code === 'Enter') {
+            const cur = entries[getCurrentEntryIndex()];
+            if (cur) {
+              const owned = isCosmeticOwned(
+                saveDataRef.current,
+                'backgrounds',
+                cur.id,
+              );
+              if (owned) handleShopEquipItem(cur.shopItem);
+              else handleShopBuyItem(cur.shopItem);
+            }
+          }
+          return;
+        }
+
         const row = shopFocusRowRef.current;
         const col = shopFocusColRef.current;
 
-        const getCurrentItemIndex = () => {
-          if (items.length === 0) return 0;
-          const curId = shopPreviewSkinIdRef.current;
-          if (curId) {
-            const idx = items.findIndex((it) => it.id === curId);
-            if (idx >= 0) return idx;
-          }
-          const eqIdx = items.findIndex(
-            (it) => it.id === settingsRef.current.selectedSkinId,
-          );
-          return eqIdx >= 0 ? eqIdx : 0;
-        };
-
-        if (e.code === 'Escape') {
-          soundManager.playMenuSelect();
-          setGameState('title');
-          return;
-        }
-        if (e.code === 'ArrowUp' || k === 'w') {
+        if (isUp) {
           soundManager.playMenuMove();
           const next = stepSubpageRow('skins', row, -1);
           shopFocusRowRef.current = next.row;
           shopFocusColRef.current = next.col;
           setShopFocusRow(next.row);
           setShopFocusCol(next.col);
-        } else if (e.code === 'ArrowDown' || k === 's') {
+        } else if (isDown) {
           soundManager.playMenuMove();
           const next = stepSubpageRow('skins', row, 1);
           shopFocusRowRef.current = next.row;
           shopFocusColRef.current = next.col;
           setShopFocusRow(next.row);
           setShopFocusCol(next.col);
-        } else if (
-          e.code === 'ArrowLeft' ||
-          k === 'a' ||
-          e.code === 'ArrowRight' ||
-          k === 'd'
-        ) {
-          const delta: -1 | 1 =
-            e.code === 'ArrowRight' || k === 'd' ? 1 : -1;
+        } else if (isLeft || isRight) {
+          const delta: -1 | 1 = isRight ? 1 : -1;
           if (row === 0) {
             soundManager.playMenuMove();
-            const idx = SHOP_SKIN_CATEGORIES.findIndex(
-              (c) => c.id === shopCategoryRef.current,
-            );
-            const nextCat =
-              SHOP_SKIN_CATEGORIES[
-                (idx + delta + SHOP_SKIN_CATEGORIES.length) %
-                  SHOP_SKIN_CATEGORIES.length
-              ];
-            if (nextCat) {
-              shopCategoryRef.current = nextCat.id;
-              setShopCategory(nextCat.id);
-              const nextItems = getShopSkinsByCategory(nextCat.id);
-              const eqMatch = nextItems.find(
-                (it) => it.id === settingsRef.current.selectedSkinId,
+            if (sec === 'snakes') {
+              const idx = SHOP_SKIN_CATEGORIES.findIndex(
+                (c) => c.id === shopCategoryRef.current,
               );
-              const nextId = eqMatch?.id ?? nextItems[0]?.id ?? null;
-              shopPreviewSkinIdRef.current = nextId;
-              setShopPreviewSkinId(nextId);
-              setShopFeedback(null);
+              const nextCat =
+                SHOP_SKIN_CATEGORIES[
+                  (idx + delta + SHOP_SKIN_CATEGORIES.length) %
+                    SHOP_SKIN_CATEGORIES.length
+                ];
+              if (nextCat) {
+                shopCategoryRef.current = nextCat.id;
+                setShopCategory(nextCat.id);
+                const nextId = resolveDefaultShopItemId('snakes', {
+                  skinCategory: nextCat.id,
+                });
+                shopPreviewItemIdRef.current = nextId;
+                setShopPreviewItemId(nextId);
+                setShopFeedback(null);
+              }
+            } else if (sec === 'backgrounds') {
+              const bgOrder: readonly ShopBgFilterId[] = [
+                'normal',
+                'epic',
+                'premium',
+                'legendary',
+              ];
+              const idx = Math.max(0, bgOrder.indexOf(shopBgFilterRef.current));
+              const nextFilter =
+                bgOrder[(idx + delta + bgOrder.length) % bgOrder.length];
+              if (nextFilter) {
+                shopBgFilterRef.current = nextFilter;
+                setShopBgFilter(nextFilter);
+                const nextId = resolveDefaultShopItemId('backgrounds', {
+                  bgFilter: nextFilter,
+                });
+                shopPreviewItemIdRef.current = nextId;
+                setShopPreviewItemId(nextId);
+                setShopFeedback(null);
+              }
+            } else if (sec === 'music') {
+              const musicOrder: readonly ShopMusicFilterId[] = [
+                'all',
+                'basic',
+                'rare',
+                'premium',
+              ];
+              const idx = musicOrder.indexOf(shopMusicFilterRef.current);
+              const nextFilter =
+                musicOrder[
+                  (idx + delta + musicOrder.length) % musicOrder.length
+                ];
+              if (nextFilter) {
+                shopMusicFilterRef.current = nextFilter;
+                setShopMusicFilter(nextFilter);
+                const nextId = resolveDefaultShopItemId('music', {
+                  musicFilter: nextFilter,
+                });
+                shopPreviewItemIdRef.current = nextId;
+                setShopPreviewItemId(nextId);
+                setShopFeedback(null);
+              }
+            } else {
+              const effectOrder: readonly ShopEffectFilterId[] = [
+                'sound',
+                'click',
+                'visual',
+                'packs',
+              ];
+              const idx = effectOrder.indexOf(shopEffectFilterRef.current);
+              const nextFilter =
+                effectOrder[
+                  (idx + delta + effectOrder.length) % effectOrder.length
+                ];
+              if (nextFilter) {
+                shopEffectFilterRef.current = nextFilter;
+                setShopEffectFilter(nextFilter);
+                const nextId = resolveDefaultShopItemId('effects', {
+                  effectFilter: nextFilter,
+                });
+                shopPreviewItemIdRef.current = nextId;
+                setShopPreviewItemId(nextId);
+                setShopFeedback(null);
+              }
             }
           } else if (row === 1) {
-            if (items.length > 0) {
-              const curIdx = getCurrentItemIndex();
-              const nextIdx = (curIdx + delta + items.length) % items.length;
-              const nextItem = items[nextIdx];
-              if (nextItem) {
-                handleShopPreviewItem(nextItem);
+            if (entries.length > 0) {
+              const curIdx = getCurrentEntryIndex();
+              const nextIdx =
+                (curIdx + delta + entries.length) % entries.length;
+              const nextEntry = entries[nextIdx];
+              if (nextEntry) {
+                handleShopPreviewItem(nextEntry.shopItem);
               }
             }
           } else {
@@ -4245,6 +4729,16 @@ export default function App() {
               setShopFocusCol(nextCol);
             }
           }
+        } else if (e.code === 'Space') {
+          const cur = entries[getCurrentEntryIndex()];
+          if (sec === 'backgrounds') {
+            soundManager.playMenuSelect();
+            setShopLiveBgPeek((p) => !p);
+          } else if (sec === 'music' && cur) {
+            handleToggleTrackPreview(cur.id as MusicTrackId);
+          } else if (sec === 'effects' && cur?.effectEntry) {
+            handleShopPreviewEffect(cur.effectEntry);
+          }
         } else if (e.code === 'Enter') {
           if (row === 0) {
             soundManager.playMenuMove();
@@ -4253,14 +4747,17 @@ export default function App() {
             setShopFocusRow(1);
             setShopFocusCol(0);
           } else if (row === 2 && col === 1) {
-            soundManager.playMenuSelect();
-            setGameState('title');
+            handleShopBack();
           } else {
-            const item = items[getCurrentItemIndex()];
-            if (item) {
-              const isOwned = saveDataRef.current.ownedSkins.includes(item.id);
-              if (isOwned) handleShopEquipItem(item);
-              else handleShopBuyItem(item);
+            const cur = entries[getCurrentEntryIndex()];
+            if (cur) {
+              const owned = isCosmeticOwned(
+                saveDataRef.current,
+                cur.shopItem.category,
+                cur.shopItem.id,
+              );
+              if (owned) handleShopEquipItem(cur.shopItem);
+              else handleShopBuyItem(cur.shopItem);
             }
           }
         }
@@ -4277,13 +4774,13 @@ export default function App() {
           return;
         }
         if (e.code === 'ArrowUp' || k === 'w') {
-          soundManager.playMenuMove();
-          const next = (profileFocusRowRef.current + 2) % 3;
+          const next = Math.max(0, profileFocusRowRef.current - 1);
+          if (next !== profileFocusRowRef.current) soundManager.playMenuMove();
           profileFocusRowRef.current = next;
           setProfileFocusRow(next);
         } else if (e.code === 'ArrowDown' || k === 's') {
-          soundManager.playMenuMove();
-          const next = (profileFocusRowRef.current + 1) % 3;
+          const next = Math.min(2, profileFocusRowRef.current + 1);
+          if (next !== profileFocusRowRef.current) soundManager.playMenuMove();
           profileFocusRowRef.current = next;
           setProfileFocusRow(next);
         } else if (e.code === 'Enter') {
@@ -4381,13 +4878,13 @@ export default function App() {
           return;
         }
         if (e.code === 'ArrowUp' || k === 'w') {
-          soundManager.playMenuMove();
-          const next = (row + 8) % 9;
+          const next = Math.max(0, row - 1);
+          if (next !== row) soundManager.playMenuMove();
           levelConfigFocusRowRef.current = next;
           setLevelConfigFocusRow(next);
         } else if (e.code === 'ArrowDown' || k === 's') {
-          soundManager.playMenuMove();
-          const next = (row + 1) % 9;
+          const next = Math.min(8, row + 1);
+          if (next !== row) soundManager.playMenuMove();
           levelConfigFocusRowRef.current = next;
           setLevelConfigFocusRow(next);
         } else if (
@@ -4468,13 +4965,8 @@ export default function App() {
 
       // Customization Hub & Subpage Controls
       if (state === 'customizations' || state === 'skins') {
+        if (e.repeat) return;
         const k = e.key.toLowerCase();
-        const isVertKey =
-          e.code === 'ArrowUp' ||
-          k === 'w' ||
-          e.code === 'ArrowDown' ||
-          k === 's';
-        if (e.repeat && !isVertKey) return;
         const mode =
           state === 'skins' ? 'subpage' : customizationScreenModeRef.current;
 
@@ -4923,13 +5415,13 @@ export default function App() {
           soundManager.playMenuSelect();
           setGameState('multiplayer');
         } else if (e.code === 'ArrowUp' || k === 'w') {
-          soundManager.playMenuMove();
-          const next = (botSetupFocusRowRef.current + 3) % 4;
+          const next = Math.max(0, botSetupFocusRowRef.current - 1);
+          if (next !== botSetupFocusRowRef.current) soundManager.playMenuMove();
           botSetupFocusRowRef.current = next;
           setBotSetupFocusRow(next);
         } else if (e.code === 'ArrowDown' || k === 's') {
-          soundManager.playMenuMove();
-          const next = (botSetupFocusRowRef.current + 1) % 4;
+          const next = Math.min(3, botSetupFocusRowRef.current + 1);
+          if (next !== botSetupFocusRowRef.current) soundManager.playMenuMove();
           botSetupFocusRowRef.current = next;
           setBotSetupFocusRow(next);
         } else if (e.code === 'ArrowLeft' || k === 'a') {
@@ -4974,13 +5466,8 @@ export default function App() {
 
       // Settings Controls (Dynamic rows: 0..6 base, optional row 7 for equipped power snake ability, then Customizations & Back)
       if (state === 'settings') {
+        if (e.repeat) return;
         const k = e.key.toLowerCase();
-        const isVertKey =
-          e.code === 'ArrowUp' ||
-          k === 'w' ||
-          e.code === 'ArrowDown' ||
-          k === 's';
-        if (e.repeat && !isVertKey) return;
         const layout = getSettingsRowLayout(
           settingsRef.current.selectedSkinId,
           saveDataRef.current.ownedSkins,
@@ -5012,17 +5499,17 @@ export default function App() {
           return;
         }
         if (e.code === 'ArrowUp' || k === 'w') {
-          soundManager.playMenuMove();
           const currentRow = Math.min(settingsFocusRowRef.current, totalRows - 1);
-          const next = (currentRow + totalRows - 1) % totalRows;
+          const next = Math.max(0, currentRow - 1);
+          if (next !== currentRow) soundManager.playMenuMove();
           settingsFocusRowRef.current = next;
           setSettingsFocusRow(next);
           return;
         }
         if (e.code === 'ArrowDown' || k === 's') {
-          soundManager.playMenuMove();
           const currentRow = Math.min(settingsFocusRowRef.current, totalRows - 1);
-          const next = (currentRow + 1) % totalRows;
+          const next = Math.min(totalRows - 1, currentRow + 1);
+          if (next !== currentRow) soundManager.playMenuMove();
           settingsFocusRowRef.current = next;
           setSettingsFocusRow(next);
           return;
@@ -5118,9 +5605,20 @@ export default function App() {
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === heldRepeatCode) {
+        clearHeldRepeat();
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown, { passive: false });
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', clearHeldRepeat);
     return () => {
+      clearHeldRepeat();
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', clearHeldRepeat);
     };
   }, [
     activateMainMenuOption,
@@ -5136,15 +5634,19 @@ export default function App() {
     handleSelectOrPurchaseCosmetic,
     handleShopBuyItem,
     handleShopEquipItem,
+    handleShopBack,
+    handleShopPreviewEffect,
     handleShopPreviewItem,
     handleToggleTrackPreview,
     handleUpdateLevelConfig,
     handleUpdateSettings,
     openCustomizationCategory,
     openCustomizations,
+    openShopSection,
     pauseGame,
     requestStartBotMatch,
     requestStartLevel,
+    resolveDefaultShopItemId,
     restartActiveMode,
     resumeGame,
     stepBgCarousel,
@@ -5278,10 +5780,17 @@ export default function App() {
         rewardsFocusRow={rewardsFocusRow}
         rewardsClaimToast={rewardsClaimToast}
         spinWheelResult={spinWheelResult}
+        shopSection={shopSection}
+        shopHubIndex={shopHubIndex}
         shopCategory={shopCategory}
+        shopBgFilter={shopBgFilter}
+        shopMusicFilter={shopMusicFilter}
+        shopEffectFilter={shopEffectFilter}
         shopFocusRow={shopFocusRow}
         shopFocusCol={shopFocusCol}
-        shopPreviewSkinId={shopPreviewSkinId}
+        shopPreviewItemId={shopPreviewItemId}
+        shopPreviewPulseKey={shopPreviewPulseKey}
+        shopLiveBgPeek={shopLiveBgPeek}
         shopFeedback={shopFeedback}
         profileFocusRow={profileFocusRow}
         levelSelectFocusIndex={levelSelectFocusIndex}
@@ -5340,17 +5849,65 @@ export default function App() {
         onClaimAchievementReward={handleClaimAchievementReward}
         onSpinWheelComplete={handleSpinWheelComplete}
         onClearSpinWheelResult={() => setSpinWheelResult(null)}
+        onShopSelectSection={openShopSection}
+        onShopHubIndexChange={(idx) => {
+          shopHubIndexRef.current = idx;
+          setShopHubIndex(idx);
+        }}
         onShopCategoryChange={(cat) => {
           soundManager.playMenuSelect();
           shopCategoryRef.current = cat;
           setShopCategory(cat);
-          const nextItems = getShopSkinsByCategory(cat);
-          const eqMatch = nextItems.find(
-            (it) => it.id === settingsRef.current.selectedSkinId,
-          );
-          const nextId = eqMatch?.id ?? nextItems[0]?.id ?? null;
-          shopPreviewSkinIdRef.current = nextId;
-          setShopPreviewSkinId(nextId);
+          const nextId = resolveDefaultShopItemId('snakes', {
+            skinCategory: cat,
+          });
+          shopPreviewItemIdRef.current = nextId;
+          setShopPreviewItemId(nextId);
+          shopFocusRowRef.current = 1;
+          setShopFocusRow(1);
+          shopFocusColRef.current = 0;
+          setShopFocusCol(0);
+          setShopFeedback(null);
+        }}
+        onShopBgFilterChange={(filter) => {
+          soundManager.playMenuSelect();
+          shopBgFilterRef.current = filter;
+          setShopBgFilter(filter);
+          const nextId = resolveDefaultShopItemId('backgrounds', {
+            bgFilter: filter,
+          });
+          shopPreviewItemIdRef.current = nextId;
+          setShopPreviewItemId(nextId);
+          shopFocusRowRef.current = 1;
+          setShopFocusRow(1);
+          shopFocusColRef.current = 0;
+          setShopFocusCol(0);
+          setShopFeedback(null);
+        }}
+        onShopMusicFilterChange={(filter) => {
+          soundManager.playMenuSelect();
+          shopMusicFilterRef.current = filter;
+          setShopMusicFilter(filter);
+          const nextId = resolveDefaultShopItemId('music', {
+            musicFilter: filter,
+          });
+          shopPreviewItemIdRef.current = nextId;
+          setShopPreviewItemId(nextId);
+          shopFocusRowRef.current = 1;
+          setShopFocusRow(1);
+          shopFocusColRef.current = 0;
+          setShopFocusCol(0);
+          setShopFeedback(null);
+        }}
+        onShopEffectFilterChange={(filter) => {
+          soundManager.playMenuSelect();
+          shopEffectFilterRef.current = filter;
+          setShopEffectFilter(filter);
+          const nextId = resolveDefaultShopItemId('effects', {
+            effectFilter: filter,
+          });
+          shopPreviewItemIdRef.current = nextId;
+          setShopPreviewItemId(nextId);
           shopFocusRowRef.current = 1;
           setShopFocusRow(1);
           shopFocusColRef.current = 0;
@@ -5366,8 +5923,14 @@ export default function App() {
           }
         }}
         onShopPreviewItem={handleShopPreviewItem}
+        onShopPreviewEffect={handleShopPreviewEffect}
+        onShopToggleLiveBgPeek={() => {
+          soundManager.playMenuSelect();
+          setShopLiveBgPeek((prev) => !prev);
+        }}
         onShopBuyItem={handleShopBuyItem}
         onShopEquipItem={handleShopEquipItem}
+        onShopBack={handleShopBack}
         onProfileFocusRowChange={setProfileFocusRow}
         onSavePlayerName={(trimmedName) => {
           soundManager.playMenuSelect();
@@ -5454,6 +6017,7 @@ export default function App() {
         onUpdateSettings={handleUpdateSettings}
         walletSection={walletSection}
         walletFocusZone={walletFocusZone}
+        walletSkinFilter={walletSkinFilter}
         walletSkinIndex={walletSkinIndex}
         walletBgIndex={walletBgIndex}
         walletEffectRow={walletEffectRow}
@@ -5468,6 +6032,13 @@ export default function App() {
           soundManager.playMenuSelect();
           walletSectionRef.current = sec;
           setWalletSection(sec);
+          walletFocusZoneRef.current = 'content';
+          setWalletFocusZone('content');
+        }}
+        onWalletSkinFilterChange={(nextFilter) => {
+          soundManager.playMenuSelect();
+          walletSkinFilterRef.current = nextFilter;
+          setWalletSkinFilter(nextFilter);
           walletFocusZoneRef.current = 'content';
           setWalletFocusZone('content');
         }}

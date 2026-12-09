@@ -25,6 +25,7 @@ export interface AudioConfig {
   muted: boolean;
   selectedMusicTrackId: MusicTrackId;
   selectedSoundEffectId: SoundEffectId;
+  selectedClickEffectId?: SoundEffectId;
   selectedSoundPackId: SoundPackId;
   sfxToggles: SfxToggles;
 }
@@ -48,6 +49,7 @@ class SoundManager {
     muted: false,
     selectedMusicTrackId: DEFAULT_MUSIC_TRACK_ID,
     selectedSoundEffectId: DEFAULT_SOUND_EFFECT_ID,
+    selectedClickEffectId: 'menu-blip',
     selectedSoundPackId: DEFAULT_SOUND_PACK_ID,
     sfxToggles: { ...DEFAULT_SFX_TOGGLES },
   };
@@ -837,7 +839,12 @@ class SoundManager {
   public playMenuSelect(forcePreview = false): void {
     if (!forcePreview && !this.config.sfxToggles.click) return;
     const pack = getSoundPackById(this.config.selectedSoundPackId);
-    this.playSoundEffectById(pack.clickEffect, forcePreview);
+    const chosenId =
+      this.config.selectedClickEffectId &&
+      this.config.selectedClickEffectId !== 'menu-blip'
+        ? this.config.selectedClickEffectId
+        : pack.clickEffect;
+    this.playSoundEffectById(chosenId, forcePreview);
   }
 
   public playMagnetPickup(): void {

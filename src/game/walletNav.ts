@@ -181,7 +181,9 @@ export function getWalletBackgroundsCatalog(
     const unlockRequirement = equipped
       ? 'Equipped'
       : unlocked
-        ? 'Unlocked'
+        ? price === 0 && tier === 'Legendary'
+          ? 'Free Legendary'
+          : 'Unlocked'
         : `Unlock for ${price.toLocaleString()} Coins`;
 
     return {
@@ -386,6 +388,92 @@ export function stepWalletTab(
     ((idx + delta) % WALLET_SECTIONS.length + WALLET_SECTIONS.length) %
     WALLET_SECTIONS.length;
   return WALLET_SECTIONS[nextIdx].id;
+}
+
+export type WalletSkinFilter = 'all' | 'unlocked' | SkinCategoryId;
+
+export interface IndexedWalletSkin {
+  entry: WalletSkinEntry;
+  catalogIdx: number;
+}
+
+export function filterWalletSkins(
+  skinsCatalog: readonly WalletSkinEntry[],
+  filter: WalletSkinFilter,
+): IndexedWalletSkin[] {
+  const indexed = skinsCatalog.map((entry, catalogIdx) => ({ entry, catalogIdx }));
+  if (filter === 'all') return indexed;
+  if (filter === 'unlocked') {
+    return indexed.filter(({ entry }) => entry.unlocked);
+  }
+  return indexed.filter(({ entry }) => entry.category === filter);
+}
+
+export function stepSectionedWalletGrid(
+  currentIndex: number,
+  sections: readonly (readonly number[])[],
+  cols: number,
+  key: 'left' | 'right' | 'up' | 'down',
+): { zone: WalletFocusZone; index: number } {
+  const safeCols = Math.max(1, Math.floor(cols));
+  const rows: number[][] = [];
+  for (const section of sections) {
+    for (let i = 0; i < section.length; i += safeCols) {
+      rows.push(section.slice(i, i + safeCols));
+    }
+  }
+  const flatOrder = rows.flat();
+  if (flatOrder.length === 0) {
+    return {
+      zone: key === 'up' ? 'tabs' : 'footer',
+      index: 0,
+    };
+  }
+
+  let curRow = -1;
+  let curCol = 0;
+  for (let r = 0; r < rows.length; r++) {
+    const c = rows[r].indexOf(currentIndex);
+    if (c !== -1) {
+      curRow = r;
+      curCol = c;
+      break;
+    }
+  }
+
+  if (curRow === -1) {
+    return { zone: 'content', index: flatOrder[0] };
+  }
+
+  if (key === 'left') {
+    const flatIdx = flatOrder.indexOf(currentIndex);
+    const prevIdx = Math.max(0, flatIdx - 1);
+    return { zone: 'content', index: flatOrder[prevIdx] };
+  }
+  if (key === 'right') {
+    const flatIdx = flatOrder.indexOf(currentIndex);
+    const nextIdx = Math.min(flatOrder.length - 1, flatIdx + 1);
+    return { zone: 'content', index: flatOrder[nextIdx] };
+  }
+  if (key === 'up') {
+    if (curRow > 0) {
+      const targetRow = rows[curRow - 1];
+      return {
+        zone: 'content',
+        index: targetRow[Math.min(curCol, targetRow.length - 1)],
+      };
+    }
+    return { zone: 'tabs', index: currentIndex };
+  }
+  // down
+  if (curRow + 1 < rows.length) {
+    const targetRow = rows[curRow + 1];
+    return {
+      zone: 'content',
+      index: targetRow[Math.min(curCol, targetRow.length - 1)],
+    };
+  }
+  return { zone: 'footer', index: currentIndex };
 }
 
 export function stepWalletGridPosition(

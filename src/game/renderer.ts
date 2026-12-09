@@ -1489,6 +1489,17 @@ export function drawArenaDeathSnapshot(
 let cachedGridCanvas: HTMLCanvasElement | null = null;
 let cachedGridKey = '';
 
+export const ANIMATED_BACKGROUND_IDS = new Set<BackgroundThemeId>([
+  'aurora',
+  'ocean-depth',
+  'solar-eclipse',
+  'velvet-nebula',
+  'quantum-rift',
+  'chrono-void',
+  'dragon-sanctum',
+  'shadow-veil',
+]);
+
 function renderStaticBackgroundLayer(
   gctx: CanvasRenderingContext2D,
   width: number,
@@ -1518,12 +1529,30 @@ function renderStaticBackgroundLayer(
     grad.addColorStop(1, '#0F1115');
     gctx.fillStyle = grad;
     gctx.fillRect(0, 0, width, height);
+  } else if (themeId === 'shadow-veil') {
+    // Clean twilight-obsidian matte stage so moving snake shadows read with crisp contrast
+    const grad = gctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.08,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.8,
+    );
+    grad.addColorStop(0, '#1B2232');
+    grad.addColorStop(0.62, '#121723');
+    grad.addColorStop(1, '#0A0D14');
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, width, height);
   } else if (
     themeId === 'midnight' ||
     themeId === 'ocean-depth' ||
     themeId === 'sunset' ||
     themeId === 'neon-city' ||
-    themeId === 'aurora'
+    themeId === 'aurora' ||
+    themeId === 'forest-canopy' ||
+    themeId === 'crimson-forge' ||
+    themeId === 'emerald-matrix'
   ) {
     const grad = gctx.createLinearGradient(0, 0, width * 0.35, height);
     grad.addColorStop(0, theme.baseColor);
@@ -1547,7 +1576,6 @@ function renderStaticBackgroundLayer(
       gctx.fillStyle = glow;
       gctx.fillRect(0, 0, width, height);
     } else if (themeId === 'neon-city') {
-      // Subtle silhouette skyline along lower edge (kept dim so foreground gameplay pops)
       gctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
       const barW = Math.max(26, Math.round(width / 22));
       for (let i = 0; i * barW < width; i++) {
@@ -1560,6 +1588,33 @@ function renderStaticBackgroundLayer(
       horizon.addColorStop(1, 'rgba(244, 114, 182, 0.14)');
       gctx.fillStyle = horizon;
       gctx.fillRect(0, height * 0.68, width, height * 0.32);
+    } else if (themeId === 'forest-canopy') {
+      for (let i = 0; i < 6; i++) {
+        const cx = ((i * 0.19 + 0.1) % 0.92) * width;
+        const cy = ((i * 0.31 + 0.15) % 0.85) * height;
+        const r = Math.min(width, height) * (0.16 + (i % 3) * 0.06);
+        const shade = gctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+        shade.addColorStop(0, 'rgba(74, 222, 128, 0.09)');
+        shade.addColorStop(1, 'rgba(4, 13, 8, 0)');
+        gctx.fillStyle = shade;
+        gctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+    } else if (themeId === 'crimson-forge') {
+      gctx.strokeStyle = 'rgba(244, 63, 94, 0.13)';
+      gctx.lineWidth = 1.4;
+      gctx.beginPath();
+      gctx.moveTo(0, height * 0.72);
+      gctx.lineTo(width * 0.32, height * 0.56);
+      gctx.lineTo(width * 0.66, height * 0.68);
+      gctx.lineTo(width, height * 0.44);
+      gctx.stroke();
+    } else if (themeId === 'emerald-matrix') {
+      gctx.fillStyle = 'rgba(16, 185, 129, 0.07)';
+      const colStep = Math.max(24, step * 2);
+      for (let x = startX; x < width; x += colStep) {
+        const hFrac = 0.25 + (((Math.round(x) * 19) % 11) / 11) * 0.55;
+        gctx.fillRect(x - 1, 0, 2, height * hFrac);
+      }
     }
   } else {
     const grad = gctx.createRadialGradient(
@@ -1576,7 +1631,7 @@ function renderStaticBackgroundLayer(
     gctx.fillRect(0, 0, width, height);
   }
 
-  // Theme-specific subtle architectural / atmospheric surface patterns
+  // Theme-specific architectural / atmospheric surface patterns
   if (themeId === 'cyber-grid') {
     gctx.strokeStyle = 'rgba(34, 211, 238, 0.075)';
     gctx.lineWidth = 1;
@@ -1606,19 +1661,83 @@ function renderStaticBackgroundLayer(
       gctx.fill();
       gctx.stroke();
     }
-  } else if (themeId === 'deep-space') {
-    // Deterministic crisp distant starfield
-    for (let i = 0; i < 90; i++) {
+  } else if (themeId === 'deep-space' || themeId === 'velvet-nebula') {
+    const starCount = themeId === 'velvet-nebula' ? 110 : 90;
+    for (let i = 0; i < starCount; i++) {
       const sx = (((i * 197 + 43) % 997) / 997) * width;
       const sy = (((i * 313 + 71) % 991) / 991) * height;
       const size = i % 7 === 0 ? 2.1 : 1.3;
       const alpha = i % 5 === 0 ? 0.42 : 0.2;
       gctx.fillStyle =
         i % 9 === 0
-          ? `rgba(196, 181, 253, ${alpha})`
+          ? themeId === 'velvet-nebula'
+            ? `rgba(244, 114, 182, ${alpha})`
+            : `rgba(196, 181, 253, ${alpha})`
           : `rgba(255, 255, 255, ${alpha})`;
       gctx.fillRect(sx, sy, size, size);
     }
+  } else if (themeId === 'royal-amethyst') {
+    gctx.strokeStyle = 'rgba(192, 132, 252, 0.09)';
+    gctx.lineWidth = 1;
+    for (const [fx, fy, fr] of [
+      [0.2, 0.3, 0.16],
+      [0.8, 0.25, 0.14],
+      [0.5, 0.72, 0.19],
+    ]) {
+      const rad = Math.min(width, height) * fr;
+      gctx.beginPath();
+      gctx.moveTo(width * fx, height * fy - rad);
+      gctx.lineTo(width * fx + rad * 0.7, height * fy);
+      gctx.lineTo(width * fx, height * fy + rad);
+      gctx.lineTo(width * fx - rad * 0.7, height * fy);
+      gctx.closePath();
+      gctx.stroke();
+    }
+  } else if (themeId === 'arctic-tundra') {
+    gctx.strokeStyle = 'rgba(186, 230, 253, 0.1)';
+    gctx.lineWidth = 1;
+    gctx.beginPath();
+    gctx.moveTo(width * 0.1, 0);
+    gctx.lineTo(width * 0.38, height * 0.55);
+    gctx.lineTo(width * 0.24, height);
+    gctx.moveTo(width * 0.78, 0);
+    gctx.lineTo(width * 0.62, height * 0.46);
+    gctx.lineTo(width * 0.9, height);
+    gctx.stroke();
+  } else if (themeId === 'prism-horizon') {
+    const rays = [
+      { x1: 0.05, x2: 0.45, color: 'rgba(56, 189, 248, 0.07)' },
+      { x1: 0.28, x2: 0.68, color: 'rgba(232, 121, 249, 0.07)' },
+      { x1: 0.52, x2: 0.92, color: 'rgba(250, 204, 21, 0.05)' },
+    ];
+    for (const ray of rays) {
+      gctx.fillStyle = ray.color;
+      gctx.beginPath();
+      gctx.moveTo(width * ray.x1, 0);
+      gctx.lineTo(width * (ray.x1 + 0.1), 0);
+      gctx.lineTo(width * (ray.x2 + 0.12), height);
+      gctx.lineTo(width * ray.x2, height);
+      gctx.closePath();
+      gctx.fill();
+    }
+  } else if (themeId === 'astral-cathedral') {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const minDim = Math.min(width, height);
+    gctx.strokeStyle = 'rgba(250, 204, 21, 0.11)';
+    gctx.lineWidth = 1;
+    for (const frac of [0.22, 0.38, 0.52]) {
+      gctx.beginPath();
+      gctx.arc(cx, cy, minDim * frac, 0, Math.PI * 2);
+      gctx.stroke();
+    }
+  } else if (themeId === 'imperial-obsidian') {
+    const pad = Math.max(10, Math.round(Math.min(width, height) * 0.05));
+    gctx.strokeStyle = 'rgba(245, 158, 11, 0.15)';
+    gctx.lineWidth = 1.2;
+    gctx.strokeRect(pad, pad, width - pad * 2, height - pad * 2);
+    gctx.strokeStyle = 'rgba(245, 158, 11, 0.07)';
+    gctx.strokeRect(pad + 6, pad + 6, width - (pad + 6) * 2, height - (pad + 6) * 2);
   }
 
   // Precision arena grid dots
@@ -1629,6 +1748,139 @@ function renderStaticBackgroundLayer(
     for (let x = startX; x < width; x += step) {
       gctx.fillRect(x - halfDot, y - halfDot, dotSize, dotSize);
     }
+  }
+}
+
+function drawDynamicBackgroundAccents(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  themeId: BackgroundThemeId,
+  timeSec: number,
+): void {
+  if (themeId === 'aurora') {
+    ctx.save();
+    const waveX = width * (0.5 + Math.sin(timeSec * 0.25) * 0.14);
+    const aurora = ctx.createRadialGradient(
+      waveX,
+      height * 0.28,
+      20,
+      waveX,
+      height * 0.28,
+      Math.max(width, height) * 0.52,
+    );
+    aurora.addColorStop(0, 'rgba(52, 211, 153, 0.11)');
+    aurora.addColorStop(0.55, 'rgba(59, 130, 246, 0.06)');
+    aurora.addColorStop(1, 'rgba(3, 8, 14, 0)');
+    ctx.fillStyle = aurora;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else if (themeId === 'ocean-depth') {
+    ctx.save();
+    const drift = Math.sin(timeSec * 0.35) * 28;
+    const caustic = ctx.createRadialGradient(
+      width * 0.5 + drift,
+      height * 0.2,
+      15,
+      width * 0.5 + drift,
+      height * 0.2,
+      Math.max(width, height) * 0.55,
+    );
+    caustic.addColorStop(0, 'rgba(56, 189, 248, 0.09)');
+    caustic.addColorStop(1, 'rgba(2, 11, 18, 0)');
+    ctx.fillStyle = caustic;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else if (themeId === 'solar-eclipse') {
+    ctx.save();
+    const cx = width * 0.5;
+    const cy = height * 0.46;
+    const ringR = Math.min(width, height) * 0.24;
+    const corona = ctx.createRadialGradient(cx, cy, ringR * 0.8, cx, cy, ringR * 2.2);
+    corona.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+    corona.addColorStop(0.38, 'rgba(251, 191, 36, 0.18)');
+    corona.addColorStop(0.65, 'rgba(249, 115, 22, 0.08)');
+    corona.addColorStop(1, 'rgba(7, 5, 6, 0)');
+    ctx.fillStyle = corona;
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = `rgba(251, 191, 36, ${0.28 + Math.sin(timeSec * 1.4) * 0.06})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (themeId === 'velvet-nebula') {
+    ctx.save();
+    const dx = Math.sin(timeSec * 0.28) * width * 0.08;
+    const neb = ctx.createRadialGradient(
+      width * 0.48 + dx,
+      height * 0.42,
+      14,
+      width * 0.48 + dx,
+      height * 0.42,
+      Math.max(width, height) * 0.5,
+    );
+    neb.addColorStop(0, 'rgba(244, 114, 182, 0.13)');
+    neb.addColorStop(0.5, 'rgba(139, 92, 246, 0.08)');
+    neb.addColorStop(1, 'rgba(6, 3, 13, 0)');
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else if (themeId === 'quantum-rift') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.12)';
+    ctx.lineWidth = 1.3;
+    for (let line = 0; line < 2; line++) {
+      ctx.beginPath();
+      const baseY = height * (0.36 + line * 0.28);
+      for (let x = 0; x <= width; x += Math.max(18, width / 18)) {
+        const y =
+          baseY +
+          Math.sin((x / Math.max(1, width)) * Math.PI * 3 + timeSec * 1.1 + line * 1.6) *
+            Math.min(18, height * 0.06);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (themeId === 'chrono-void') {
+    ctx.save();
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const r = Math.min(width, height) * 0.34;
+    ctx.translate(cx, cy);
+    ctx.rotate(timeSec * 0.18);
+    ctx.strokeStyle = 'rgba(147, 197, 253, 0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (r * 0.88), Math.sin(a) * (r * 0.88));
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (themeId === 'dragon-sanctum') {
+    ctx.save();
+    const pulse = 0.09 + Math.sin(timeSec * 1.2) * 0.03;
+    const ember = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.55,
+      12,
+      width * 0.5,
+      height * 0.55,
+      Math.max(width, height) * 0.55,
+    );
+    ember.addColorStop(0, `rgba(251, 146, 60, ${pulse + 0.05})`);
+    ember.addColorStop(0.5, `rgba(220, 38, 38, ${pulse * 0.6})`);
+    ember.addColorStop(1, 'rgba(11, 4, 4, 0)');
+    ctx.fillStyle = ember;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
   }
 }
 
@@ -1663,41 +1915,7 @@ export function drawBackgroundTheme(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Subtle slow ambient atmospheric accents for kinetic themes (never distracting)
-  if (themeId === 'aurora') {
-    ctx.save();
-    const waveX = width * (0.5 + Math.sin(timeSec * 0.25) * 0.14);
-    const aurora = ctx.createRadialGradient(
-      waveX,
-      height * 0.28,
-      20,
-      waveX,
-      height * 0.28,
-      Math.max(width, height) * 0.52,
-    );
-    aurora.addColorStop(0, 'rgba(52, 211, 153, 0.11)');
-    aurora.addColorStop(0.55, 'rgba(59, 130, 246, 0.06)');
-    aurora.addColorStop(1, 'rgba(3, 8, 14, 0)');
-    ctx.fillStyle = aurora;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
-  } else if (themeId === 'ocean-depth') {
-    ctx.save();
-    const drift = Math.sin(timeSec * 0.35) * 28;
-    const caustic = ctx.createRadialGradient(
-      width * 0.5 + drift,
-      height * 0.2,
-      15,
-      width * 0.5 + drift,
-      height * 0.2,
-      Math.max(width, height) * 0.55,
-    );
-    caustic.addColorStop(0, 'rgba(56, 189, 248, 0.09)');
-    caustic.addColorStop(1, 'rgba(2, 11, 18, 0)');
-    ctx.fillStyle = caustic;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
-  }
+  drawDynamicBackgroundAccents(ctx, width, height, themeId, timeSec);
 
   if (showBoundary) {
     const bw = grid.cols * grid.cellSize;
@@ -1716,6 +1934,119 @@ export function drawDottedGrid(
   showBoundary: boolean,
 ): void {
   drawBackgroundTheme(ctx, width, height, grid, showBoundary, 'dotted-dark', 0);
+}
+
+interface ShadowWakeSample {
+  x: number;
+  y: number;
+  r: number;
+  timeSec: number;
+}
+
+const shadowVeilWakeMap = new Map<string, ShadowWakeSample[]>();
+let shadowVeilLastTimeSec = -1;
+
+function drawSnakeGroundShadow(
+  ctx: CanvasRenderingContext2D,
+  chains: readonly Vec2[][],
+  head: Vec2 | undefined,
+  headAngle: number,
+  cellSize: number,
+  alphaScale = 1,
+): void {
+  const ox = cellSize * 0.22;
+  const oy = cellSize * 0.28;
+  ctx.save();
+  ctx.translate(ox, oy);
+
+  // Soft outer penumbra
+  ctx.globalAlpha = 0.34 * alphaScale;
+  drawFastTaperedBody(ctx, chains, cellSize * 0.94, '#000000');
+
+  // Crisp inner umbra shadow directly beneath moving snake
+  ctx.globalAlpha = 0.78 * alphaScale;
+  drawFastTaperedBody(ctx, chains, cellSize * 0.68, '#020306');
+
+  if (head) {
+    ctx.save();
+    ctx.translate(head.x, head.y);
+    ctx.rotate(headAngle);
+    ctx.fillStyle = '#000000';
+    ctx.globalAlpha = 0.36 * alphaScale;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, cellSize * 0.68, cellSize * 0.56, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.8 * alphaScale;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, cellSize * 0.5, cellSize * 0.41, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function renderShadowVeilMovementWake(
+  ctx: CanvasRenderingContext2D,
+  key: string,
+  headCanvasPos: Vec2 | undefined,
+  cellSize: number,
+  timeSec: number,
+  alive: boolean,
+): void {
+  if (timeSec < shadowVeilLastTimeSec - 0.5) {
+    shadowVeilWakeMap.clear();
+  }
+  shadowVeilLastTimeSec = timeSec;
+
+  let samples = shadowVeilWakeMap.get(key);
+  if (!samples) {
+    samples = [];
+    shadowVeilWakeMap.set(key, samples);
+  }
+
+  // Expire samples older than 1.25s so shadow only lingers where the snake moved recently
+  const maxAge = 1.25;
+  while (samples.length > 0 && timeSec - samples[0].timeSec > maxAge) {
+    samples.shift();
+  }
+
+  if (alive && headCanvasPos) {
+    const last = samples[samples.length - 1];
+    const minDist = Math.max(3, cellSize * 0.24);
+    if (
+      !last ||
+      Math.hypot(headCanvasPos.x - last.x, headCanvasPos.y - last.y) >= minDist
+    ) {
+      samples.push({
+        x: headCanvasPos.x,
+        y: headCanvasPos.y,
+        r: cellSize * 0.44,
+        timeSec,
+      });
+      if (samples.length > 48) {
+        samples.shift();
+      }
+    }
+  }
+
+  if (samples.length === 0) return;
+
+  const ox = cellSize * 0.18;
+  const oy = cellSize * 0.24;
+  ctx.save();
+  ctx.fillStyle = '#000000';
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const ageT = Math.min(1, Math.max(0, (timeSec - s.timeSec) / maxAge));
+    const alpha = Math.pow(1 - ageT, 1.5) * 0.38;
+    if (alpha <= 0.015) continue;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(s.x + ox, s.y + oy, s.r * (1.05 - ageT * 0.35), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 /**
@@ -1743,21 +2074,7 @@ export function drawBackgroundPreview(
   ctx.clearRect(0, 0, width, height);
   // Render directly via renderStaticBackgroundLayer so preview canvases never thrash the main cache
   renderStaticBackgroundLayer(ctx, width, height, previewGrid, themeId);
-
-  if (themeId === 'aurora') {
-    const aurora = ctx.createRadialGradient(
-      width * 0.5,
-      height * 0.3,
-      8,
-      width * 0.5,
-      height * 0.3,
-      width * 0.58,
-    );
-    aurora.addColorStop(0, 'rgba(52, 211, 153, 0.14)');
-    aurora.addColorStop(1, 'rgba(3, 8, 14, 0)');
-    ctx.fillStyle = aurora;
-    ctx.fillRect(0, 0, width, height);
-  }
+  drawDynamicBackgroundAccents(ctx, width, height, themeId, timeSec);
 
   // Sample crisp generalized natural fruits
   const foods: { x: number; y: number; kind: NaturalFoodId }[] = [
@@ -1769,20 +2086,44 @@ export function drawBackgroundPreview(
     drawNaturalFoodItem(ctx, f.x, f.y, r, f.kind, timeSec, false, 0.8);
   }
 
-  // Sample player snake gliding across the background preview
-  const pts: Vec2[] = [];
-  const count = 7;
-  const startX = width * 0.74;
-  const endX = width * 0.25;
-  const amp = height * 0.14;
-  for (let i = 0; i < count; i++) {
-    const t = i / (count - 1);
-    pts.push({
-      x: startX + (endX - startX) * t,
-      y: height * 0.54 + Math.sin(t * Math.PI * 2 + timeSec * 1.4) * amp,
-    });
-  }
+  const buildPreviewWave = (phaseTime: number): Vec2[] => {
+    const pts: Vec2[] = [];
+    const count = 7;
+    const startX = width * 0.74;
+    const endX = width * 0.25;
+    const amp = height * 0.14;
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      pts.push({
+        x: startX + (endX - startX) * t,
+        y: height * 0.54 + Math.sin(t * Math.PI * 2 + phaseTime * 1.4) * amp,
+      });
+    }
+    return pts;
+  };
+
   const snakeCell = Math.min(height * 0.28, width * 0.11);
+  const pts = buildPreviewWave(timeSec);
+
+  if (themeId === 'shadow-veil') {
+    // Trailing earlier-phase movement shadows + grounded cast shadow directly beneath snake
+    for (let echo = 3; echo >= 1; echo--) {
+      const echoPts = buildPreviewWave(timeSec - echo * 0.16);
+      ctx.save();
+      ctx.translate(snakeCell * 0.18, snakeCell * 0.24);
+      ctx.globalAlpha = 0.28 * (1 - echo * 0.24);
+      drawFastTaperedBody(ctx, [echoPts], snakeCell * 0.72, '#000000');
+      ctx.restore();
+    }
+    const previewHead = pts[0];
+    const previewNeck = pts[1];
+    const previewAngle = Math.atan2(
+      previewHead.y - previewNeck.y,
+      previewHead.x - previewNeck.x,
+    );
+    drawSnakeGroundShadow(ctx, [pts], previewHead, previewAngle, snakeCell, 1);
+  }
+
   const head = pts[0];
   const neck = pts[1];
   const headAngle = Math.atan2(head.y - neck.y, head.x - neck.x);
@@ -1795,6 +2136,7 @@ export function drawBackgroundSnakes(
   width: number,
   height: number,
   masterOpacity: number,
+  castMovementShadow = false,
 ): void {
   if (masterOpacity <= 0.01) return;
 
@@ -1806,6 +2148,18 @@ export function drawBackgroundSnakes(
     ctx.globalAlpha = alpha;
 
     const chains = splitWrappedPolyline(snake.points, width, height);
+    if (castMovementShadow) {
+      const headPt = snake.points[0];
+      drawSnakeGroundShadow(
+        ctx,
+        chains,
+        headPt,
+        snake.angle,
+        snake.radius * 2.1,
+        0.95,
+      );
+    }
+
     drawFastTaperedBody(
       ctx,
       chains,
@@ -3091,6 +3445,7 @@ export function drawPlayableGame(
   eternalShieldEnabled = false,
   infiniteShieldActive = false,
   infiniteMagnetActive = false,
+  themeId: BackgroundThemeId = DEFAULT_BACKGROUND_ID,
 ): void {
   const { cols, rows, cellSize, offsetX, offsetY } = grid;
   const boardW = cols * cellSize;
@@ -3362,6 +3717,27 @@ export function drawPlayableGame(
       );
     }
 
+    if (themeId === 'shadow-veil') {
+      if (ox === 0 && oy === 0) {
+        renderShadowVeilMovementWake(
+          ctx,
+          'single-player',
+          activeHead,
+          cellSize,
+          timeSec,
+          state.alive,
+        );
+      }
+      drawSnakeGroundShadow(
+        ctx,
+        activeChains,
+        activeHead,
+        headAngle,
+        cellSize,
+        state.alive ? 1 : 0.45,
+      );
+    }
+
     drawStyledSnake(
       ctx,
       activeChains,
@@ -3463,6 +3839,7 @@ export function drawBotMatch(
   eternalShieldEnabled = false,
   infiniteShieldActive = false,
   infiniteMagnetActive = false,
+  themeId: BackgroundThemeId = DEFAULT_BACKGROUND_ID,
 ): void {
   const { cols, rows, cellSize, offsetX, offsetY } = grid;
   const boardW = cols * cellSize;
@@ -3742,6 +4119,27 @@ export function drawBotMatch(
           collectibleSpeedActive && !ratSpeedActive
             ? 'rgba(250, 204, 21, 0.85)'
             : 'rgba(255, 255, 255, 0.65)',
+        );
+      }
+
+      if (themeId === 'shadow-veil') {
+        if (ox === 0 && oy === 0) {
+          renderShadowVeilMovementWake(
+            ctx,
+            `match-${snake.id}`,
+            activeHead,
+            cellSize,
+            timeSec,
+            snake.alive,
+          );
+        }
+        drawSnakeGroundShadow(
+          ctx,
+          activeChains,
+          activeHead,
+          headAngle,
+          cellSize,
+          snake.alive ? 1 : 0.45,
         );
       }
 

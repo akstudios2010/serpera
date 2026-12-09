@@ -25,6 +25,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
+import { syncContainerScrollToTarget } from '../game/scrollSync';
 import {
   ACHIEVEMENTS_CATALOG,
   checkDailyRewardAvailability,
@@ -185,13 +186,19 @@ export function RewardsHubScreen({
     }
   }, [subView]);
 
-  // Smooth vertical scroll sync for keyboard navigation (Achievements & Mystery Boxes)
+  // Responsive vertical scroll sync for keyboard navigation (Achievements & Mystery Boxes)
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    const target = container.querySelector('[data-kb-focused="true"]');
-    if (target instanceof HTMLElement) {
-      target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (focusRow === 0) {
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
+      return;
+    }
+    const target = container.querySelector<HTMLElement>('[data-kb-focused="true"]');
+    if (target) {
+      syncContainerScrollToTarget(container, target, { margin: 14 });
+    } else {
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
     }
   }, [focusRow, subView]);
 

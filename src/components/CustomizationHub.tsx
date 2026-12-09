@@ -33,6 +33,7 @@ import {
   type CustomizationScreenMode,
 } from '../game/customizationNav';
 import { isCosmeticOwned } from '../game/economy';
+import { syncContainerScrollToTarget } from '../game/scrollSync';
 import { getMusicTrackById, MUSIC_TRACKS } from '../game/musicTracks';
 import { drawBackgroundPreview, drawSkinPreview } from '../game/renderer';
 import {
@@ -1014,13 +1015,11 @@ export function CustomizationHub({
     const container = subpageBodyRef.current;
     if (!container) return;
     if (subFocusRow === 0) {
-      container.scrollTo({ top: 0, behavior: 'smooth' });
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
       return;
     }
-    const target = container.querySelector('[data-kb-focused="true"]');
-    if (target instanceof HTMLElement) {
-      target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
+    const target = container.querySelector<HTMLElement>('[data-kb-focused="true"]');
+    syncContainerScrollToTarget(container, target, { margin: 14 });
   }, [screenMode, category, subFocusRow, subFocusCol, liveBgPeek]);
 
   const handleWheel =

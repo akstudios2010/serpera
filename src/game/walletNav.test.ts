@@ -11,11 +11,13 @@ import {
 import { SNAKE_SKINS } from './skins';
 import {
   cycleParticleStyleSetting,
+  filterWalletSkins,
   getWalletBackgroundsCatalog,
   getWalletEffectsRowDescriptor,
   getWalletMusicCatalog,
   getWalletSkinsCatalog,
   getWalletSoundPacksCatalog,
+  stepSectionedWalletGrid,
   stepWalletGridPosition,
   stepWalletTab,
   stepWalletVerticalList,
@@ -190,5 +192,52 @@ test('computeSmoothHeadAngle eases turns smoothly instead of wobbling diagonally
   // Facing RIGHT with ArrowLeft/UP queued mid-tick (>0.35) pre-banks cleanly toward queued direction
   const bankedUp = computeSmoothHeadAngle('RIGHT', prev, 30, 20, 0.85, 'UP');
   assert.ok(bankedUp < 0 && bankedUp > -Math.PI / 4);
+});
+
+test('filterWalletSkins and stepSectionedWalletGrid step monotonically through Unlocked -> Locked rows without jumping back to top', () => {
+  const save = createDefaultSaveData();
+  const skins = getWalletSkinsCatalog(save);
+
+  const unlockedOnly = filterWalletSkins(skins, 'unlocked');
+  assert.ok(unlockedOnly.length >= 1);
+  assert.equal(unlockedOnly.every(({ entry }) => entry.unlocked), true);
+
+  const legendaryOnly = filterWalletSkins(skins, 'legendary');
+  assert.ok(legendaryOnly.length >= 3);
+  assert.equal(
+    legendaryOnly.every(({ entry }) => entry.category === 'legendary'),
+    true,
+  );
+
+  // Partitioned layout: Unlocked = [0, 1, 2, 3] (2 rows of 3 cols), Locked = [4, 5, 6, 7]
+  const sections = [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+  ];
+  assert.deepEqual(stepSectionedWalletGrid(0, sections, 3, 'down'), {
+    zone: 'content',
+    index: 3,
+  });
+  // From lone trailing card 3 in Unlocked, pressing down moves to start of Locked (4), never skipping rows or wrapping to top
+  assert.deepEqual(stepSectionedWalletGrid(3, sections, 3, 'down'), {
+    zone: 'content',
+    index: 4,
+  });
+  assert.deepEqual(stepSectionedWalletGrid(5, sections, 3, 'down'), {
+    zone: 'content',
+    index: 7,
+  });
+  assert.deepEqual(stepSectionedWalletGrid(7, sections, 3, 'down'), {
+    zone: 'footer',
+    index: 7,
+  });
+  assert.deepEqual(stepSectionedWalletGrid(0, sections, 3, 'left'), {
+    zone: 'content',
+    index: 0,
+  });
+  assert.deepEqual(stepSectionedWalletGrid(7, sections, 3, 'right'), {
+    zone: 'content',
+    index: 7,
+  });
 });
 

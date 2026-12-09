@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { SFX_ORDER, VFX_ORDER } from '../game/customizationNav';
 import { getWalletMoneyStats } from '../game/economy';
+import { syncContainerScrollToTarget } from '../game/scrollSync';
 import {
   createParticlePool,
   PARTICLE_VARIATIONS,
@@ -34,7 +35,7 @@ import {
   stepParticlePool,
 } from '../game/particles';
 import { drawSparkParticles } from '../game/renderer';
-import type { ShopCategory, SkinCategoryId } from '../game/shopCatalog';
+import type { ShopCategory } from '../game/shopCatalog';
 import { getSkinById } from '../game/skins';
 import { SOUND_EFFECTS } from '../game/soundEffects';
 import type {
@@ -49,6 +50,7 @@ import type {
 } from '../game/types';
 import {
   cycleParticleStyleSetting,
+  filterWalletSkins,
   getWalletBackgroundsCatalog,
   getWalletMusicCatalog,
   getWalletSkinsCatalog,
@@ -67,6 +69,7 @@ import {
   WALLET_SECTIONS,
   type WalletFocusZone,
   type WalletSectionId,
+  type WalletSkinFilter,
 } from '../game/walletNav';
 import { CoinBadge, SnakeCoinIcon } from './CoinBadge';
 import { BackgroundPreviewCanvas, SkinPreviewCanvas } from './CustomizationHub';
@@ -98,6 +101,7 @@ export interface WalletScreenProps {
   saveData: PlayerSaveDataV2;
   activeSection: WalletSectionId;
   focusZone: WalletFocusZone;
+  skinFilter: WalletSkinFilter;
   skinIndex: number;
   bgIndex: number;
   effectRow: number;
@@ -110,6 +114,7 @@ export interface WalletScreenProps {
   previewPulseKey: number;
   toastMessage: string | null;
   onSelectSection: (section: WalletSectionId) => void;
+  onSkinFilterChange: (filter: WalletSkinFilter) => void;
   onGridColsChange: (cols: number) => void;
   onSkinFocusIndexChange: (index: number) => void;
   onBgFocusIndexChange: (index: number) => void;
@@ -183,8 +188,6 @@ function SectionTabIcon({
       return <Coins className={className} aria-hidden="true" />;
   }
 }
-
-type WalletSkinFilter = 'all' | 'unlocked' | SkinCategoryId;
 
 const SKIN_FILTER_OPTIONS: readonly {
   value: WalletSkinFilter;
@@ -457,6 +460,7 @@ export function WalletScreen({
   saveData,
   activeSection,
   focusZone,
+  skinFilter,
   skinIndex,
   bgIndex,
   effectRow,
@@ -469,6 +473,7 @@ export function WalletScreen({
   previewPulseKey,
   toastMessage,
   onSelectSection,
+  onSkinFilterChange,
   onGridColsChange,
   onSkinFocusIndexChange,
   onBgFocusIndexChange,
@@ -486,20 +491,12 @@ export function WalletScreen({
   const settings = saveData.settings;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
-  const [skinFilter, setSkinFilter] = useState<WalletSkinFilter>('all');
 
   const skinsCatalog = useMemo(() => getWalletSkinsCatalog(saveData), [saveData]);
-  const indexedSkinsCatalog = useMemo(
-    () => skinsCatalog.map((entry, catalogIdx) => ({ entry, catalogIdx })),
-    [skinsCatalog],
+  const filteredIndexedSkins = useMemo(
+    () => filterWalletSkins(skinsCatalog, skinFilter),
+    [skinsCatalog, skinFilter],
   );
-  const filteredIndexedSkins = useMemo(() => {
-    if (skinFilter === 'all') return indexedSkinsCatalog;
-    if (skinFilter === 'unlocked') {
-      return indexedSkinsCatalog.filter(({ entry }) => entry.unlocked);
-    }
-    return indexedSkinsCatalog.filter(({ entry }) => entry.category === skinFilter);
-  }, [indexedSkinsCatalog, skinFilter]);
   const unlockedSkins = useMemo(
     () => filteredIndexedSkins.filter(({ entry }) => entry.unlocked),
     [filteredIndexedSkins],
@@ -561,17 +558,37 @@ export function WalletScreen({
     return () => window.removeEventListener('resize', updateCols);
   }, [activeSection, onGridColsChange]);
 
-  // Keep focused element visible inside scrollable panels
+  // Keep focused element visible inside scrollable panels with responsive W/S & Arrow scrolling
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    const focused = container.querySelector<HTMLElement>('[data-kb-focused="true"]');
-    if (focused) {
-      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (focusZone === 'tabs') {
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
+      return;
     }
+    if (focusZone === 'footer') {
+      if (activeSection !== 'skins' && activeSection !== 'backgrounds') {
+        syncContainerScrollToTarget(container, null, { edge: 'bottom' });
+      }
+      return;
+    }
+    const firstVisibleSkinIdx = filteredIndexedSkins[0]?.catalogIdx ?? 0;
+    if (
+      (activeSection === 'skins' && skinIndex === firstVisibleSkinIdx) ||
+      (activeSection === 'backgrounds' && bgIndex === 0) ||
+      (activeSection === 'effects' && effectRow === 0) ||
+      (activeSection === 'musics' && musicRow === 0) ||
+      (activeSection === 'money' && moneySection === 0)
+    ) {
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
+      return;
+    }
+    const focused = container.querySelector<HTMLElement>('[data-kb-focused="true"]');
+    syncContainerScrollToTarget(container, focused, { margin: 14 });
   }, [
     activeSection,
     focusZone,
+    skinFilter,
     skinIndex,
     bgIndex,
     effectRow,
@@ -579,6 +596,7 @@ export function WalletScreen({
     musicRow,
     musicCol,
     moneySection,
+    filteredIndexedSkins,
   ]);
 
   const currentTrackIndex = Math.max(
@@ -744,13 +762,8 @@ export function WalletScreen({
                   value={skinFilter}
                   options={SKIN_FILTER_OPTIONS}
                   onChange={(nextFilter) => {
-                    setSkinFilter(nextFilter);
-                    const nextList =
-                      nextFilter === 'all'
-                        ? indexedSkinsCatalog
-                        : nextFilter === 'unlocked'
-                          ? indexedSkinsCatalog.filter(({ entry }) => entry.unlocked)
-                          : indexedSkinsCatalog.filter(({ entry }) => entry.category === nextFilter);
+                    onSkinFilterChange(nextFilter);
+                    const nextList = filterWalletSkins(skinsCatalog, nextFilter);
                     if (
                       nextList.length > 0 &&
                       !nextList.some(({ catalogIdx }) => catalogIdx === safeSkinIndex)
@@ -793,7 +806,7 @@ export function WalletScreen({
                               e.currentTarget.blur();
                               onSkinFocusIndexChange(catalogIdx);
                             }}
-                            className={`group flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                            className={`group flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-colors duration-100 cursor-pointer ${
                               entry.equipped
                                 ? 'border-lime-400/80 bg-gradient-to-br from-lime-500/18 via-[#0e1928] to-[#0a101d] shadow-[0_0_18px_rgba(132,204,22,0.18)]'
                                 : isInspected
@@ -825,7 +838,7 @@ export function WalletScreen({
                                 skin={entry.skin}
                                 width={190}
                                 height={58}
-                                animate={isInspected}
+                                animate={false}
                                 className="block h-[54px] w-full"
                               />
                             </div>
@@ -879,7 +892,7 @@ export function WalletScreen({
                               e.currentTarget.blur();
                               onSkinFocusIndexChange(catalogIdx);
                             }}
-                            className={`group flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                            className={`group flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-colors duration-100 cursor-pointer ${
                               isInspected
                                 ? 'border-amber-300/75 bg-amber-500/12'
                                 : 'border-white/10 bg-black/35 opacity-90 hover:opacity-100 hover:border-white/25'
@@ -903,7 +916,7 @@ export function WalletScreen({
                                 skin={entry.skin}
                                 width={190}
                                 height={58}
-                                animate={isInspected}
+                                animate={false}
                                 className="block h-[54px] w-full opacity-80"
                               />
                             </div>
@@ -1126,7 +1139,7 @@ export function WalletScreen({
                             e.currentTarget.blur();
                             onBgFocusIndexChange(idx);
                           }}
-                          className={`flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                          className={`flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-colors duration-100 cursor-pointer ${
                             entry.equipped
                               ? 'border-lime-400/80 bg-gradient-to-br from-lime-500/18 via-[#0e1928] to-[#0a101d]'
                               : isInspected
@@ -1146,6 +1159,10 @@ export function WalletScreen({
                               <span className="inline-flex items-center gap-1 rounded bg-lime-400/20 px-1.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-lime-200">
                                 <Check className="h-2.5 w-2.5" aria-hidden="true" />
                                 Equipped
+                              </span>
+                            ) : entry.price === 0 && entry.tier === 'Legendary' ? (
+                              <span className="rounded border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-extrabold uppercase text-emerald-200">
+                                Free
                               </span>
                             ) : (
                               <span className="font-mono text-[9px] font-bold uppercase text-emerald-300">
@@ -1203,7 +1220,7 @@ export function WalletScreen({
                               e.currentTarget.blur();
                               onBgFocusIndexChange(globalIdx);
                             }}
-                            className={`flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                            className={`flex flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition-colors duration-100 cursor-pointer ${
                               isInspected
                                 ? 'border-amber-300/75 bg-amber-500/12'
                                 : 'border-white/10 bg-black/35 opacity-90 hover:opacity-100 hover:border-white/25'
@@ -1832,7 +1849,7 @@ export function WalletScreen({
                   <div className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">
                     Sound Effects Library ({SOUND_EFFECTS.length})
                   </div>
-                  <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+                  <div className="space-y-1.5">
                     {SOUND_EFFECTS.map((fx, idx) => {
                       const row = WALLET_EFFECTS_LIBRARY_START_ROW + idx;
                       const selected = settings.selectedSoundEffectId === fx.id;

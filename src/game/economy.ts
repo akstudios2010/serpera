@@ -24,14 +24,22 @@ import {
   STARTER_BACKGROUND_IDS,
   STARTER_MUSIC_IDS,
   STARTER_SKIN_IDS,
+  STARTER_SOUND_EFFECT_IDS,
   STARTER_SOUND_PACK_IDS,
+  STARTER_VISUAL_EFFECT_IDS,
   type CosmeticTier,
   type LegendaryAbilityDefinition,
   type PremiumAbilityDefinition,
   type ShopCategory,
 } from './shopCatalog';
 import { getSkinById, type SnakeSkin } from './skins';
-import { getSoundPackById, isValidSoundPackId, SOUND_PACKS } from './soundEffects';
+import {
+  getSoundPackById,
+  isValidSoundEffectId,
+  isValidSoundPackId,
+  SOUND_PACKS,
+} from './soundEffects';
+import { PARTICLE_VARIATIONS } from './particles';
 import {
   loadHighScore,
   loadSettings,
@@ -54,10 +62,12 @@ import type {
   MysteryBoxItem,
   MysteryBoxRewardResult,
   MysteryBoxTier,
+  ParticleVariationId,
   PlayerSaveDataV2,
   PremiumAbilityId,
   RewardSource,
   RewardTransactionRecord,
+  SoundEffectId,
   SoundPackId,
   SpinWheelSegment,
   SpinWheelState,
@@ -870,6 +880,26 @@ export function createDefaultSaveData(
   const ownedSoundPacks = Array.from(
     new Set([...STARTER_SOUND_PACK_IDS, settings.selectedSoundPackId]),
   );
+  const ownedSoundEffectsSet = new Set<SoundEffectId>([
+    ...STARTER_SOUND_EFFECT_IDS,
+    settings.selectedSoundEffectId,
+    ...(settings.selectedClickEffectId ? [settings.selectedClickEffectId] : []),
+  ]);
+  for (const packId of ownedSoundPacks) {
+    const pack = getSoundPackById(packId);
+    ownedSoundEffectsSet.add(pack.eatEffect);
+    ownedSoundEffectsSet.add(pack.collisionEffect);
+    ownedSoundEffectsSet.add(pack.clickEffect);
+    ownedSoundEffectsSet.add(pack.startEffect);
+    ownedSoundEffectsSet.add(pack.scoreEffect);
+  }
+  const ownedVisualEffectsSet = new Set<ParticleVariationId>([
+    ...STARTER_VISUAL_EFFECT_IDS,
+    ...(settings.vfx.eatParticleStyle &&
+    settings.vfx.eatParticleStyle !== 'auto'
+      ? [settings.vfx.eatParticleStyle]
+      : []),
+  ]);
 
   return {
     version: 2,
@@ -929,6 +959,8 @@ export function createDefaultSaveData(
     ownedBackgrounds,
     ownedMusic,
     ownedSoundPacks,
+    ownedSoundEffects: Array.from(ownedSoundEffectsSet),
+    ownedVisualEffects: Array.from(ownedVisualEffectsSet),
     purchaseHistory: [],
     mysteryBoxes: [],
     claimedMysteryMilestones: [],
@@ -1098,6 +1130,40 @@ export function sanitizeSaveData(
   if (Array.isArray(obj.ownedSoundPacks)) {
     for (const p of obj.ownedSoundPacks) {
       if (isValidSoundPackId(p)) ownedPacksSet.add(p);
+    }
+  }
+
+  const ownedSoundEffectsSet = new Set<SoundEffectId>([
+    ...STARTER_SOUND_EFFECT_IDS,
+    settings.selectedSoundEffectId,
+    ...(settings.selectedClickEffectId ? [settings.selectedClickEffectId] : []),
+  ]);
+  for (const packId of ownedPacksSet) {
+    const pack = getSoundPackById(packId);
+    ownedSoundEffectsSet.add(pack.eatEffect);
+    ownedSoundEffectsSet.add(pack.collisionEffect);
+    ownedSoundEffectsSet.add(pack.clickEffect);
+    ownedSoundEffectsSet.add(pack.startEffect);
+    ownedSoundEffectsSet.add(pack.scoreEffect);
+  }
+  if (Array.isArray(obj.ownedSoundEffects)) {
+    for (const fx of obj.ownedSoundEffects) {
+      if (isValidSoundEffectId(fx)) ownedSoundEffectsSet.add(fx);
+    }
+  }
+
+  const ownedVisualEffectsSet = new Set<ParticleVariationId>([
+    ...STARTER_VISUAL_EFFECT_IDS,
+    ...(settings.vfx.eatParticleStyle &&
+    settings.vfx.eatParticleStyle !== 'auto'
+      ? [settings.vfx.eatParticleStyle]
+      : []),
+  ]);
+  if (Array.isArray(obj.ownedVisualEffects)) {
+    for (const vfxId of obj.ownedVisualEffects) {
+      if (PARTICLE_VARIATIONS.includes(vfxId as ParticleVariationId)) {
+        ownedVisualEffectsSet.add(vfxId as ParticleVariationId);
+      }
     }
   }
 
@@ -1309,6 +1375,8 @@ export function sanitizeSaveData(
     ownedBackgrounds: Array.from(ownedBgsSet),
     ownedMusic: Array.from(ownedMusicSet),
     ownedSoundPacks: Array.from(ownedPacksSet),
+    ownedSoundEffects: Array.from(ownedSoundEffectsSet),
+    ownedVisualEffects: Array.from(ownedVisualEffectsSet),
     purchaseHistory,
     mysteryBoxes,
     claimedMysteryMilestones,
@@ -2967,6 +3035,14 @@ export function isCosmeticOwned(
       return save.ownedMusic.includes(itemId as MusicTrackId);
     case 'sound-packs':
       return save.ownedSoundPacks.includes(itemId as SoundPackId);
+    case 'sound-effects':
+      return (save.ownedSoundEffects ?? STARTER_SOUND_EFFECT_IDS).includes(
+        itemId as SoundEffectId,
+      );
+    case 'visual-effects':
+      return (save.ownedVisualEffects ?? STARTER_VISUAL_EFFECT_IDS).includes(
+        itemId as ParticleVariationId,
+      );
   }
 }
 
@@ -2984,6 +3060,13 @@ export function isCosmeticEquipped(
       return save.settings.selectedMusicTrackId === itemId;
     case 'sound-packs':
       return save.settings.selectedSoundPackId === itemId;
+    case 'sound-effects':
+      return (
+        save.settings.selectedSoundEffectId === itemId ||
+        (save.settings.selectedClickEffectId ?? 'menu-blip') === itemId
+      );
+    case 'visual-effects':
+      return save.settings.vfx.eatParticleStyle === itemId;
   }
 }
 
@@ -3058,7 +3141,32 @@ export function purchaseShopItem(
   } else if (category === 'music') {
     nextSave.ownedMusic = [...save.ownedMusic, itemId as MusicTrackId];
   } else if (category === 'sound-packs') {
+    const pack = getSoundPackById(itemId);
     nextSave.ownedSoundPacks = [...save.ownedSoundPacks, itemId as SoundPackId];
+    nextSave.ownedSoundEffects = Array.from(
+      new Set<SoundEffectId>([
+        ...(save.ownedSoundEffects ?? STARTER_SOUND_EFFECT_IDS),
+        pack.eatEffect,
+        pack.collisionEffect,
+        pack.clickEffect,
+        pack.startEffect,
+        pack.scoreEffect,
+      ]),
+    );
+  } else if (category === 'sound-effects') {
+    nextSave.ownedSoundEffects = Array.from(
+      new Set<SoundEffectId>([
+        ...(save.ownedSoundEffects ?? STARTER_SOUND_EFFECT_IDS),
+        itemId as SoundEffectId,
+      ]),
+    );
+  } else if (category === 'visual-effects') {
+    nextSave.ownedVisualEffects = Array.from(
+      new Set<ParticleVariationId>([
+        ...(save.ownedVisualEffects ?? STARTER_VISUAL_EFFECT_IDS),
+        itemId as ParticleVariationId,
+      ]),
+    );
   }
 
   return { ok: true, save: nextSave };
@@ -3077,7 +3185,7 @@ export function equipOwnedCosmetic(
     };
   }
 
-  const settings = { ...save.settings };
+  const settings = { ...save.settings, vfx: { ...save.settings.vfx } };
   if (category === 'skins') {
     settings.selectedSkinId = itemId;
     const exclusiveAbility = getExclusiveLegendaryAbility(itemId);
@@ -3096,6 +3204,22 @@ export function equipOwnedCosmetic(
     const pack = getSoundPackById(itemId);
     settings.selectedSoundPackId = pack.id;
     settings.selectedSoundEffectId = pack.eatEffect;
+    settings.selectedClickEffectId = pack.clickEffect;
+  } else if (category === 'sound-effects') {
+    if (
+      itemId === 'menu-blip' ||
+      itemId === 'arcade-turn' ||
+      itemId === 'pause-down' ||
+      itemId === 'resume-up' ||
+      itemId === 'metallic-click'
+    ) {
+      settings.selectedClickEffectId = itemId as SoundEffectId;
+    } else {
+      settings.selectedSoundEffectId = itemId as SoundEffectId;
+    }
+  } else if (category === 'visual-effects') {
+    settings.vfx.eatParticleStyle = itemId as ParticleVariationId;
+    settings.vfx.eatParticles = true;
   }
 
   return {

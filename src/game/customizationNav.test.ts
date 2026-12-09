@@ -24,42 +24,42 @@ import {
   type SkinCategoryId,
 } from './shopCatalog';
 
-test('CUSTOMIZATION_HUB_ITEMS has exact 5 vertical buttons ending with Back', () => {
+test('CUSTOMIZATION_HUB_ITEMS has exact 5 vertical buttons ending with Back and clamps without wrapping', () => {
   assert.deepEqual(
     CUSTOMIZATION_HUB_ITEMS.map((item) => item.id),
     ['skins', 'backgrounds', 'music', 'effects', 'back'],
   );
-  assert.equal(stepHubIndex(0, -1), 4);
-  assert.equal(stepHubIndex(4, 1), 0);
+  assert.equal(stepHubIndex(0, -1), 0);
+  assert.equal(stepHubIndex(4, 1), 4);
   assert.equal(stepHubIndex(2, 1), 3);
 });
 
-test('Skins and Backgrounds subpage row/col navigation wraps cleanly', () => {
+test('Skins and Backgrounds subpage row/col navigation clamps vertically without jumping to top', () => {
   assert.equal(getSubpageRowCount('skins'), 3);
   assert.deepEqual(stepSubpageRow('skins', 0, 1), { row: 1, col: 0 });
   assert.deepEqual(stepSubpageRow('skins', 1, 1), { row: 2, col: 0 });
-  assert.deepEqual(stepSubpageRow('skins', 2, 1), { row: 0, col: 0 });
+  assert.deepEqual(stepSubpageRow('skins', 2, 1), { row: 2, col: 0 });
   assert.equal(stepSubpageCol('skins', 0, 0, 1), null);
   assert.equal(stepSubpageCol('skins', 1, 0, 1), null);
   assert.equal(stepSubpageCol('skins', 2, 0, 1), 1);
   assert.equal(stepSubpageCol('skins', 2, 1, 1), 0);
 
   assert.equal(getSubpageRowCount('backgrounds'), 3);
-  assert.deepEqual(stepSubpageRow('backgrounds', 0, -1), { row: 2, col: 0 });
+  assert.deepEqual(stepSubpageRow('backgrounds', 0, -1), { row: 0, col: 0 });
   assert.equal(stepSubpageCol('backgrounds', 2, 0, -1), 1);
 });
 
-test('Music subpage covers master, volume, all 30 tracks, and Back button', () => {
+test('Music subpage covers master, volume, all 30 tracks, and Back button without bottom-to-top jump', () => {
   assert.equal(getSubpageRowCount('music'), 33);
   assert.equal(getDefaultColForRow('music', 0), 0);
   assert.equal(getDefaultColForRow('music', 2), 1);
   assert.equal(getDefaultColForRow('music', 32), 0);
   assert.equal(stepSubpageCol('music', 5, 1, -1), 0);
   assert.equal(stepSubpageCol('music', 1, 0, 1), null);
-  assert.deepEqual(stepSubpageRow('music', 32, 1), { row: 0, col: 0 });
+  assert.deepEqual(stepSubpageRow('music', 32, 1), { row: 32, col: 0 });
 });
 
-test('Effects subpage covers SFX master, volume, 6 SFX rows, VFX slider, 8 VFX rows, 20 Sound Effects, and Back', () => {
+test('Effects subpage covers SFX master, volume, 6 SFX rows, VFX slider, 8 VFX rows, 20 Sound Effects, and Back without wrapping', () => {
   assert.equal(SFX_ORDER.length, 6);
   assert.equal(VFX_ORDER.length, 8);
   assert.equal(getSubpageRowCount('effects'), 38);
@@ -68,8 +68,8 @@ test('Effects subpage covers SFX master, volume, 6 SFX rows, VFX slider, 8 VFX r
   assert.equal(stepSubpageCol('effects', 2, 1, -1), 0);
   assert.equal(stepSubpageCol('effects', 20, 1, -1), 0);
   assert.equal(stepSubpageCol('effects', 9, 0, 1), null);
-  assert.deepEqual(stepSubpageRow('effects', 37, 1), { row: 0, col: 0 });
-  assert.deepEqual(stepSubpageRow('effects', 0, -1), { row: 37, col: 0 });
+  assert.deepEqual(stepSubpageRow('effects', 37, 1), { row: 37, col: 0 });
+  assert.deepEqual(stepSubpageRow('effects', 0, -1), { row: 0, col: 0 });
 });
 
 test('Live peek focus and slider clamping behave deterministically', () => {

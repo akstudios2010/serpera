@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -24,10 +24,16 @@ import {
   type MysteryBoxOpenResult,
   type SpinWheelAwardResult,
 } from '../game/economy';
+import { syncContainerScrollToTarget } from '../game/scrollSync';
 import {
   getSettingsRowLayout,
+  type ShopBgFilterId,
   type ShopCatalogItem,
   type ShopCategory,
+  type ShopEffectCatalogEntry,
+  type ShopEffectFilterId,
+  type ShopMusicFilterId,
+  type ShopSectionId,
   type SkinCategoryId,
 } from '../game/shopCatalog';
 import { getSkinById } from '../game/skins';
@@ -58,7 +64,11 @@ import { PlayerProfileScreen } from './PlayerProfileScreen';
 import { RewardsHubScreen, type RewardsSubView } from './RewardsHubScreen';
 import { ShopScreen, type ShopFeedbackMessage } from './ShopScreen';
 import { WalletScreen } from './WalletScreen';
-import type { WalletFocusZone, WalletSectionId } from '../game/walletNav';
+import type {
+  WalletFocusZone,
+  WalletSectionId,
+  WalletSkinFilter,
+} from '../game/walletNav';
 
 export interface MenuOption {
   id:
@@ -125,10 +135,17 @@ interface MenuScreensProps {
   rewardsFocusRow: number;
   rewardsClaimToast: string | null;
   spinWheelResult: SpinWheelAwardResult | null;
+  shopSection: ShopSectionId;
+  shopHubIndex: number;
   shopCategory: SkinCategoryId;
+  shopBgFilter: ShopBgFilterId;
+  shopMusicFilter: ShopMusicFilterId;
+  shopEffectFilter: ShopEffectFilterId;
   shopFocusRow: number;
   shopFocusCol: 0 | 1;
-  shopPreviewSkinId: string | null;
+  shopPreviewItemId: string | null;
+  shopPreviewPulseKey: number;
+  shopLiveBgPeek: boolean;
   shopFeedback: ShopFeedbackMessage | null;
   profileFocusRow: number;
   levelSelectFocusIndex: number;
@@ -170,11 +187,19 @@ interface MenuScreensProps {
   onClaimAchievementReward: (id: AchievementId) => void;
   onSpinWheelComplete: (segmentId: string) => void;
   onClearSpinWheelResult: () => void;
+  onShopSelectSection: (section: ShopSectionId) => void;
+  onShopHubIndexChange: (index: number) => void;
   onShopCategoryChange: (cat: SkinCategoryId) => void;
+  onShopBgFilterChange: (filter: ShopBgFilterId) => void;
+  onShopMusicFilterChange: (filter: ShopMusicFilterId) => void;
+  onShopEffectFilterChange: (filter: ShopEffectFilterId) => void;
   onShopFocusChange: (row: number, col?: 0 | 1) => void;
   onShopPreviewItem: (item: ShopCatalogItem) => void;
+  onShopPreviewEffect: (entry: ShopEffectCatalogEntry) => void;
+  onShopToggleLiveBgPeek: () => void;
   onShopBuyItem: (item: ShopCatalogItem) => void;
   onShopEquipItem: (item: ShopCatalogItem) => void;
+  onShopBack: () => void;
   onProfileFocusRowChange: (row: number) => void;
   onSavePlayerName: (name: string) => void;
   onLevelSelectFocusIndexChange: (idx: number) => void;
@@ -207,6 +232,7 @@ interface MenuScreensProps {
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   walletSection: WalletSectionId;
   walletFocusZone: WalletFocusZone;
+  walletSkinFilter: WalletSkinFilter;
   walletSkinIndex: number;
   walletBgIndex: number;
   walletEffectRow: number;
@@ -218,6 +244,7 @@ interface MenuScreensProps {
   walletPreviewPulseKey: number;
   walletToast: string | null;
   onWalletSelectSection: (section: WalletSectionId) => void;
+  onWalletSkinFilterChange: (filter: WalletSkinFilter) => void;
   onWalletGridColsChange: (cols: number) => void;
   onWalletSkinFocusIndexChange: (index: number) => void;
   onWalletBgFocusIndexChange: (index: number) => void;
@@ -258,10 +285,17 @@ export function MenuScreens({
   rewardsFocusRow,
   rewardsClaimToast,
   spinWheelResult,
+  shopSection,
+  shopHubIndex,
   shopCategory,
+  shopBgFilter,
+  shopMusicFilter,
+  shopEffectFilter,
   shopFocusRow,
   shopFocusCol,
-  shopPreviewSkinId,
+  shopPreviewItemId,
+  shopPreviewPulseKey,
+  shopLiveBgPeek,
   shopFeedback,
   profileFocusRow,
   levelSelectFocusIndex,
@@ -303,11 +337,19 @@ export function MenuScreens({
   onClaimAchievementReward,
   onSpinWheelComplete,
   onClearSpinWheelResult,
+  onShopSelectSection,
+  onShopHubIndexChange,
   onShopCategoryChange,
+  onShopBgFilterChange,
+  onShopMusicFilterChange,
+  onShopEffectFilterChange,
   onShopFocusChange,
   onShopPreviewItem,
+  onShopPreviewEffect,
+  onShopToggleLiveBgPeek,
   onShopBuyItem,
   onShopEquipItem,
+  onShopBack,
   onProfileFocusRowChange,
   onSavePlayerName,
   onLevelSelectFocusIndexChange,
@@ -340,6 +382,7 @@ export function MenuScreens({
   onUpdateSettings,
   walletSection,
   walletFocusZone,
+  walletSkinFilter,
   walletSkinIndex,
   walletBgIndex,
   walletEffectRow,
@@ -351,6 +394,7 @@ export function MenuScreens({
   walletPreviewPulseKey,
   walletToast,
   onWalletSelectSection,
+  onWalletSkinFilterChange,
   onWalletGridColsChange,
   onWalletSkinFocusIndexChange,
   onWalletBgFocusIndexChange,
@@ -366,6 +410,36 @@ export function MenuScreens({
     null,
   );
   const joinInputRef = useRef<HTMLInputElement | null>(null);
+  const settingsScrollRef = useRef<HTMLDivElement | null>(null);
+  const botSetupScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (gameState !== 'settings') return;
+    const container = settingsScrollRef.current;
+    if (!container) return;
+    if (settingsFocusRow === 0) {
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
+      return;
+    }
+    const rowEl = container.querySelector<HTMLElement>(
+      `[data-settings-row="${settingsFocusRow}"]`,
+    );
+    syncContainerScrollToTarget(container, rowEl, { margin: 14 });
+  }, [gameState, settingsFocusRow]);
+
+  useEffect(() => {
+    if (gameState !== 'botsetup') return;
+    const container = botSetupScrollRef.current;
+    if (!container) return;
+    if (botSetupFocusRow === 0) {
+      syncContainerScrollToTarget(container, null, { edge: 'top' });
+      return;
+    }
+    const rowEl = container.querySelector<HTMLElement>(
+      `[data-botsetup-row="${botSetupFocusRow}"]`,
+    );
+    syncContainerScrollToTarget(container, rowEl, { margin: 14 });
+  }, [gameState, botSetupFocusRow]);
 
   const isInGameplayHudState =
     gameState === 'playing' ||
@@ -525,6 +599,7 @@ export function MenuScreens({
         saveData={saveData}
         activeSection={walletSection}
         focusZone={walletFocusZone}
+        skinFilter={walletSkinFilter}
         skinIndex={walletSkinIndex}
         bgIndex={walletBgIndex}
         effectRow={walletEffectRow}
@@ -537,6 +612,7 @@ export function MenuScreens({
         previewPulseKey={walletPreviewPulseKey}
         toastMessage={walletToast}
         onSelectSection={onWalletSelectSection}
+        onSkinFilterChange={onWalletSkinFilterChange}
         onGridColsChange={onWalletGridColsChange}
         onSkinFocusIndexChange={onWalletSkinFocusIndexChange}
         onBgFocusIndexChange={onWalletBgFocusIndexChange}
@@ -579,18 +655,34 @@ export function MenuScreens({
     return (
       <ShopScreen
         saveData={saveData}
+        section={shopSection}
+        hubIndex={shopHubIndex}
         category={shopCategory}
+        bgFilter={shopBgFilter}
+        musicFilter={shopMusicFilter}
+        effectFilter={shopEffectFilter}
         focusRow={shopFocusRow}
         focusCol={shopFocusCol}
-        previewingSkinId={shopPreviewSkinId}
+        previewingItemId={shopPreviewItemId}
+        previewingTrackId={previewingTrackId}
+        previewPulseKey={shopPreviewPulseKey}
+        liveBgPeek={shopLiveBgPeek}
         feedback={shopFeedback}
         isFullscreen={isFullscreen}
+        onSelectSection={onShopSelectSection}
+        onHubIndexChange={onShopHubIndexChange}
         onCategoryChange={onShopCategoryChange}
+        onBgFilterChange={onShopBgFilterChange}
+        onMusicFilterChange={onShopMusicFilterChange}
+        onEffectFilterChange={onShopEffectFilterChange}
         onFocusChange={onShopFocusChange}
         onPreviewItem={onShopPreviewItem}
+        onToggleTrackPreview={onToggleTrackPreview}
+        onPreviewEffect={onShopPreviewEffect}
+        onToggleLiveBgPeek={onShopToggleLiveBgPeek}
         onBuyItem={onShopBuyItem}
         onEquipItem={onShopEquipItem}
-        onBack={onBackToMenu}
+        onBack={onShopBack}
       />
     );
   }
@@ -1041,6 +1133,7 @@ export function MenuScreens({
     return (
       <main className="fixed inset-0 z-10 flex items-center justify-center px-5 py-6 pointer-events-none">
         <div
+          ref={botSetupScrollRef}
           className="pointer-events-auto w-full max-w-md rounded-2xl bg-black/88 px-7 py-7 border border-white/12 max-h-[92dvh] overflow-y-auto"
           role="dialog"
           aria-modal="true"
@@ -1232,6 +1325,7 @@ export function MenuScreens({
     return (
       <main className="fixed inset-0 z-10 flex items-center justify-center px-5 py-4 pointer-events-none">
         <div
+          ref={settingsScrollRef}
           className="pointer-events-auto w-full max-w-md rounded-2xl bg-black/88 px-7 py-5 border border-white/12 max-h-[94dvh] overflow-y-auto"
           role="dialog"
           aria-modal="true"

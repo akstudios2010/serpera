@@ -43,8 +43,11 @@ import {
 import { MUSIC_TRACKS } from './musicTracks';
 import {
   EPIC_PRICE_TIERS,
+  getBackgroundsByShopFilter,
+  getEffectsByShopFilter,
   getEquippedPowerSnakeAbility,
   getExclusiveLegendaryAbility,
+  getMusicByShopFilter,
   getSettingsRowLayout,
   getShopItem,
   getShopItemsByCategory,
@@ -62,6 +65,8 @@ import {
   STARTER_BACKGROUND_IDS,
   STARTER_MUSIC_IDS,
   STARTER_SKIN_IDS,
+  STARTER_SOUND_EFFECT_IDS,
+  STARTER_VISUAL_EFFECT_IDS,
 } from './shopCatalog';
 import { SNAKE_SKINS } from './skins';
 import { SOUND_EFFECTS, SOUND_PACKS } from './soundEffects';
@@ -387,7 +392,7 @@ test('cosmetic shop enforces prices, prevents negative/duplicate purchases, trac
   assert.equal(getShopItem('skins', 'prism-spectrum')?.price, 500);
   assert.equal(getShopItem('skins', 'obsidian-gold')?.price, 900);
   assert.equal(getShopItem('backgrounds', 'cyber-grid')?.price, 150);
-  assert.equal(getShopItem('backgrounds', 'aurora')?.price, 400);
+  assert.equal(getShopItem('backgrounds', 'aurora')?.price, 900);
   assert.equal(getShopItem('music', 'cyber-pulse')?.price, 200);
   assert.equal(getShopItem('music', 'electronic-rush')?.price, 450);
   assert.equal(getShopItem('sound-packs', 'futuristic-synth')?.price, 250);
@@ -1671,6 +1676,103 @@ test('Exclusive power snake abilities NEVER leak to normal or other skins and Se
   assert.equal(equippedRes.save.settings.selectedSkinId, 'infinite-magnet-snake');
   assert.equal(equippedRes.save.settings.infiniteMagnetEnabled, true);
 });
+
+test('multi-section shop catalog covers Snakes, Backgrounds (4 tiers), Musics, and Effects with purchase/equip/migration rules', () => {
+  // Background 4 sections: Normal, Epic, Premium, Legendary (6 each = 24)
+  const normalBgs = getBackgroundsByShopFilter('normal');
+  const epicBgs = getBackgroundsByShopFilter('epic');
+  const premiumBgs = getBackgroundsByShopFilter('premium');
+  const legendaryBgs = getBackgroundsByShopFilter('legendary');
+  assert.equal(normalBgs.length, 6);
+  assert.equal(epicBgs.length, 6);
+  assert.equal(premiumBgs.length, 6);
+  assert.equal(legendaryBgs.length, 6);
+  assert.ok(legendaryBgs.some((b) => b.id === 'shadow-veil'));
+
+  const shadowItem = getShopItem('backgrounds', 'shadow-veil');
+  assert.ok(shadowItem);
+  assert.equal(shadowItem.price, 0);
+  assert.equal(shadowItem.tier, 'Legendary');
+
+  assert.equal(getMusicByShopFilter('all').length, 30);
+  assert.equal(
+    getMusicByShopFilter('basic').length +
+      getMusicByShopFilter('rare').length +
+      getMusicByShopFilter('premium').length,
+    30,
+  );
+
+  assert.equal(getEffectsByShopFilter('sound').length, 15);
+  assert.equal(getEffectsByShopFilter('click').length, 5);
+  assert.equal(getEffectsByShopFilter('visual').length, 15);
+  assert.equal(getEffectsByShopFilter('packs').length, 4);
+
+  let save = sanitizeSaveData({
+    ...createDefaultSaveData(),
+    walletBalance: 1000,
+    totalCoinsEarned: 1000,
+  });
+
+  // Shadow Veil free Legendary background starts unlocked automatically and can be equipped
+  assert.ok(save.ownedBackgrounds.includes('shadow-veil'));
+  const equipShadow = equipOwnedCosmetic(save, 'backgrounds', 'shadow-veil');
+  assert.equal(equipShadow.ok, true);
+  assert.equal(equipShadow.save.settings.selectedBackgroundId, 'shadow-veil');
+
+  // Starter effects & visual particles start owned
+  for (const fxId of STARTER_SOUND_EFFECT_IDS) {
+    assert.ok(save.ownedSoundEffects?.includes(fxId));
+  }
+  for (const vfxId of STARTER_VISUAL_EFFECT_IDS) {
+    assert.ok(save.ownedVisualEffects?.includes(vfxId));
+  }
+
+  // Purchasing and equipping a pickup SFX (`digital-blip`, 120 coins)
+  const buySfx = purchaseShopItem(save, 'sound-effects', 'digital-blip');
+  assert.equal(buySfx.ok, true);
+  save = buySfx.save;
+  assert.equal(save.walletBalance, 880);
+  const dupSfx = purchaseShopItem(save, 'sound-effects', 'digital-blip');
+  assert.equal(dupSfx.ok, false);
+  const equipSfx = equipOwnedCosmetic(save, 'sound-effects', 'digital-blip');
+  assert.equal(equipSfx.ok, true);
+  save = equipSfx.save;
+  assert.equal(save.settings.selectedSoundEffectId, 'digital-blip');
+
+  // Purchasing and equipping a click SFX (`metallic-click`, 120 coins) updates selectedClickEffectId without overwriting pickup SFX
+  const buyClick = purchaseShopItem(save, 'sound-effects', 'metallic-click');
+  assert.equal(buyClick.ok, true);
+  save = buyClick.save;
+  const equipClick = equipOwnedCosmetic(save, 'sound-effects', 'metallic-click');
+  assert.equal(equipClick.ok, true);
+  save = equipClick.save;
+  assert.equal(save.settings.selectedClickEffectId, 'metallic-click');
+  assert.equal(save.settings.selectedSoundEffectId, 'digital-blip');
+
+  // Purchasing and equipping a visual effect (`ring`, 240 coins) sets vfx.eatParticleStyle
+  const buyVfx = purchaseShopItem(save, 'visual-effects', 'ring');
+  assert.equal(buyVfx.ok, true);
+  save = buyVfx.save;
+  const equipVfx = equipOwnedCosmetic(save, 'visual-effects', 'ring');
+  assert.equal(equipVfx.ok, true);
+  save = equipVfx.save;
+  assert.equal(save.settings.vfx.eatParticleStyle, 'ring');
+
+  // Purchasing a sound pack unlocks its bundled sound effects too
+  const buyPack = purchaseShopItem(save, 'sound-packs', 'tactile-bounce');
+  assert.equal(buyPack.ok, true);
+  save = buyPack.save;
+  assert.ok(save.ownedSoundEffects?.includes('soft-bubble'));
+  assert.ok(save.ownedSoundEffects?.includes('spring-bounce'));
+  assert.ok(save.ownedSoundEffects?.includes('crystal-chime'));
+
+  // Insufficient funds rejected cleanly
+  const poorSave = sanitizeSaveData({ ...createDefaultSaveData(), walletBalance: 50 });
+  const failBuy = purchaseShopItem(poorSave, 'visual-effects', 'mixed-fruit');
+  assert.equal(failBuy.ok, false);
+  assert.equal(failBuy.insufficientFunds, true);
+});
+
 
 
 

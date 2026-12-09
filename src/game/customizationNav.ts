@@ -21,7 +21,7 @@ export const CUSTOMIZATION_HUB_ITEMS: CustomizationHubItem[] = [
   {
     id: 'backgrounds',
     label: 'Backgrounds',
-    description: '10 arena themes & live preview',
+    description: '24 arena themes & live preview',
   },
   {
     id: 'music',
@@ -125,7 +125,7 @@ export function getDefaultColForRow(
 
 export function stepHubIndex(currentIndex: number, delta: -1 | 1): number {
   const total = CUSTOMIZATION_HUB_ITEMS.length;
-  return ((currentIndex + delta) % total + total) % total;
+  return Math.max(0, Math.min(total - 1, currentIndex + delta));
 }
 
 export function stepSubpageRow(
@@ -134,7 +134,7 @@ export function stepSubpageRow(
   delta: -1 | 1,
 ): { row: number; col: 0 | 1 } {
   const total = getSubpageRowCount(category);
-  const nextRow = ((currentRow + delta) % total + total) % total;
+  const nextRow = Math.max(0, Math.min(total - 1, currentRow + delta));
   return {
     row: nextRow,
     col: getDefaultColForRow(category, nextRow),

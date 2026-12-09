@@ -1,17 +1,35 @@
-import { BACKGROUND_THEMES } from './backgrounds';
-import { MUSIC_TRACKS } from './musicTracks';
+import { BACKGROUND_THEMES, type BackgroundTheme } from './backgrounds';
+import { MUSIC_TRACKS, type MusicTrackDefinition } from './musicTracks';
 import { getSkinById, SNAKE_SKINS, type SnakeSkin } from './skins';
-import { SOUND_PACKS } from './soundEffects';
+import {
+  SOUND_EFFECTS,
+  SOUND_PACKS,
+  type SoundEffectDefinition,
+  type SoundPackDefinition,
+} from './soundEffects';
 import type {
   BackgroundThemeId,
   GameSettings,
   LegendaryAbilityId,
   MusicTrackId,
+  ParticleVariationId,
   PremiumAbilityId,
+  SoundEffectId,
   SoundPackId,
 } from './types';
 
-export type ShopCategory = 'skins' | 'backgrounds' | 'music' | 'sound-packs';
+export type ShopCategory =
+  | 'skins'
+  | 'backgrounds'
+  | 'music'
+  | 'sound-packs'
+  | 'sound-effects'
+  | 'visual-effects';
+
+export type ShopSectionId = 'hub' | 'snakes' | 'backgrounds' | 'music' | 'effects';
+export type ShopBgFilterId = 'normal' | 'epic' | 'premium' | 'legendary';
+export type ShopMusicFilterId = 'all' | 'basic' | 'rare' | 'premium';
+export type ShopEffectFilterId = 'sound' | 'click' | 'visual' | 'packs';
 
 export type SkinCategoryId = 'normal' | 'epic' | 'premium' | 'legendary';
 
@@ -266,6 +284,7 @@ export const STARTER_BACKGROUND_IDS: BackgroundThemeId[] = [
   'dotted-dark',
   'midnight',
   'minimal-grey',
+  'shadow-veil',
 ];
 
 export const STARTER_MUSIC_IDS: MusicTrackId[] = [
@@ -275,6 +294,210 @@ export const STARTER_MUSIC_IDS: MusicTrackId[] = [
 ];
 
 export const STARTER_SOUND_PACK_IDS: SoundPackId[] = ['standard-arcade'];
+
+export const STARTER_SOUND_EFFECT_IDS: SoundEffectId[] = [
+  'classic-eat',
+  'arcade-turn',
+  'pause-down',
+  'resume-up',
+  'collision-crunch',
+  'gameover-fade',
+  'match-start',
+  'menu-blip',
+];
+
+export const STARTER_VISUAL_EFFECT_IDS: ParticleVariationId[] = [
+  'fruit-shaped',
+  'circular',
+  'glowing-dot',
+];
+
+export interface VisualEffectCatalogSpec {
+  id: ParticleVariationId;
+  name: string;
+  subtitle: string;
+  textureTag: string;
+  tier: CosmeticTier;
+  price: number;
+  accentColor: string;
+  secondaryColor: string;
+}
+
+export const VISUAL_EFFECT_CATALOG: readonly VisualEffectCatalogSpec[] = [
+  {
+    id: 'fruit-shaped',
+    name: 'Fruit Burst',
+    subtitle: 'Mini fruit-tinted petals radiate from pickups',
+    textureTag: 'Organic',
+    tier: 'Starter',
+    price: 0,
+    accentColor: '#FB7185',
+    secondaryColor: '#FACC15',
+  },
+  {
+    id: 'circular',
+    name: 'Classic Orbs',
+    subtitle: 'Crisp spherical sparks with clean radial decay',
+    textureTag: 'Clean',
+    tier: 'Starter',
+    price: 0,
+    accentColor: '#38BDF8',
+    secondaryColor: '#BAE6FD',
+  },
+  {
+    id: 'glowing-dot',
+    name: 'Luminous Dots',
+    subtitle: 'Soft neon pinpoints with bright inner cores',
+    textureTag: 'Neon',
+    tier: 'Starter',
+    price: 0,
+    accentColor: '#4ADE80',
+    secondaryColor: '#DCFCE7',
+  },
+  {
+    id: 'leaf',
+    name: 'Botanical Leaves',
+    subtitle: 'Fluttering emerald leaves with upward lift',
+    textureTag: 'Nature',
+    tier: 'Basic',
+    price: 100,
+    accentColor: '#22C55E',
+    secondaryColor: '#A3E635',
+  },
+  {
+    id: 'sparkle',
+    name: 'Diamond Sparkle',
+    subtitle: '4-point star glint shards on every harvest',
+    textureTag: 'Glint',
+    tier: 'Basic',
+    price: 120,
+    accentColor: '#FDE047',
+    secondaryColor: '#FFFFFF',
+  },
+  {
+    id: 'mini-star',
+    name: 'Starlight Shower',
+    subtitle: 'Rotating golden mini stars across the grid',
+    textureTag: 'Cosmic',
+    tier: 'Rare',
+    price: 160,
+    accentColor: '#F59E0B',
+    secondaryColor: '#FEF08A',
+  },
+  {
+    id: 'burst',
+    name: 'Radial Streaks',
+    subtitle: 'High-velocity kinetic rays streaking outward',
+    textureTag: 'Kinetic',
+    tier: 'Basic',
+    price: 140,
+    accentColor: '#F97316',
+    secondaryColor: '#FED7AA',
+  },
+  {
+    id: 'polygon',
+    name: 'Cyber Shards',
+    subtitle: 'Spinning geometric polygons with crisp edges',
+    textureTag: 'Geometric',
+    tier: 'Rare',
+    price: 180,
+    accentColor: '#818CF8',
+    secondaryColor: '#C7D2FE',
+  },
+  {
+    id: 'confetti',
+    name: 'Arcade Confetti',
+    subtitle: 'Tumbling festival ribbons bursting on score',
+    textureTag: 'Festive',
+    tier: 'Rare',
+    price: 180,
+    accentColor: '#EC4899',
+    secondaryColor: '#38BDF8',
+  },
+  {
+    id: 'fruit-colored',
+    name: 'Nectar Splash',
+    subtitle: 'Saturated juice droplets matching each fruit',
+    textureTag: 'Juicy',
+    tier: 'Basic',
+    price: 120,
+    accentColor: '#FB923C',
+    secondaryColor: '#F43F5E',
+  },
+  {
+    id: 'soft-glow',
+    name: 'Velvet Halo',
+    subtitle: 'Diffused ambient orbs with dreamy bloom',
+    textureTag: 'Ambient',
+    tier: 'Rare',
+    price: 200,
+    accentColor: '#C084FC',
+    secondaryColor: '#F5D0FE',
+  },
+  {
+    id: 'floating',
+    name: 'Rising Embers',
+    subtitle: 'Buoyant sparks drifting skyward after pickup',
+    textureTag: 'Thermal',
+    tier: 'Rare',
+    price: 200,
+    accentColor: '#F43F5E',
+    secondaryColor: '#FBBF24',
+  },
+  {
+    id: 'ring',
+    name: 'Pulse Rings',
+    subtitle: 'Expanding concentric sonar rings per bite',
+    textureTag: 'Sonar',
+    tier: 'Epic',
+    price: 240,
+    accentColor: '#2DD4BF',
+    secondaryColor: '#99F6E4',
+  },
+  {
+    id: 'pixel',
+    name: 'Retro Pixels',
+    subtitle: 'Crisp 8-bit voxel squares with arcade snap',
+    textureTag: '8-Bit',
+    tier: 'Basic',
+    price: 140,
+    accentColor: '#84CC16',
+    secondaryColor: '#D9F99D',
+  },
+  {
+    id: 'mixed-fruit',
+    name: 'Prismatic Harvest',
+    subtitle: 'Multi-fruit rainbow burst across the palette',
+    textureTag: 'Prismatic',
+    tier: 'Premium',
+    price: 300,
+    accentColor: '#A855F7',
+    secondaryColor: '#FACC15',
+  },
+];
+
+const SOUND_EFFECT_PRICE_MAP: Record<SoundEffectId, { tier: CosmeticTier; price: number }> = {
+  'classic-eat': { tier: 'Starter', price: 0 },
+  'arcade-turn': { tier: 'Starter', price: 0 },
+  'pause-down': { tier: 'Starter', price: 0 },
+  'resume-up': { tier: 'Starter', price: 0 },
+  'collision-crunch': { tier: 'Starter', price: 0 },
+  'gameover-fade': { tier: 'Starter', price: 0 },
+  'match-start': { tier: 'Starter', price: 0 },
+  'menu-blip': { tier: 'Starter', price: 0 },
+  'victory-fanfare': { tier: 'Basic', price: 80 },
+  'milestone-chime': { tier: 'Basic', price: 80 },
+  'digital-blip': { tier: 'Basic', price: 120 },
+  'soft-bubble': { tier: 'Basic', price: 120 },
+  'metallic-click': { tier: 'Basic', price: 120 },
+  'retro-arcade': { tier: 'Rare', price: 140 },
+  'spring-bounce': { tier: 'Rare', price: 140 },
+  'deep-impact': { tier: 'Rare', price: 160 },
+  'whoosh-sweep': { tier: 'Rare', price: 160 },
+  'glitch-zap': { tier: 'Rare', price: 180 },
+  'crystal-chime': { tier: 'Rare', price: 180 },
+  'electric-pulse': { tier: 'Epic', price: 220 },
+};
 
 export const NEW_PREMIUM_SKIN_IDS: readonly string[] = [
   'starlight-nebula',
@@ -447,17 +670,41 @@ export function hasUnlockedPremiumAbility(
   return legacyCandidates.some((skinId) => ownedSkins.includes(skinId));
 }
 
-const BG_TIER_MAP: Record<BackgroundThemeId, { tier: CosmeticTier; price: number }> = {
-  'dotted-dark': { tier: 'Starter', price: 0 },
-  midnight: { tier: 'Starter', price: 0 },
-  'minimal-grey': { tier: 'Starter', price: 0 },
-  'cyber-grid': { tier: 'Basic', price: 150 },
-  'deep-space': { tier: 'Basic', price: 150 },
-  'ocean-depth': { tier: 'Basic', price: 150 },
-  sunset: { tier: 'Basic', price: 150 },
-  aurora: { tier: 'Premium', price: 400 },
-  'neon-city': { tier: 'Premium', price: 400 },
-  'glass-world': { tier: 'Premium', price: 400 },
+const BG_TIER_MAP: Record<
+  BackgroundThemeId,
+  { tier: CosmeticTier; price: number; category: ShopBgFilterId }
+> = {
+  // ================= NORMAL (6) =================
+  'dotted-dark': { tier: 'Starter', price: 0, category: 'normal' },
+  midnight: { tier: 'Starter', price: 0, category: 'normal' },
+  'minimal-grey': { tier: 'Starter', price: 0, category: 'normal' },
+  'cyber-grid': { tier: 'Basic', price: 150, category: 'normal' },
+  'ocean-depth': { tier: 'Basic', price: 150, category: 'normal' },
+  'forest-canopy': { tier: 'Basic', price: 180, category: 'normal' },
+
+  // ================= EPIC (6) =================
+  'deep-space': { tier: 'Epic', price: 450, category: 'epic' },
+  sunset: { tier: 'Epic', price: 450, category: 'epic' },
+  'crimson-forge': { tier: 'Epic', price: 550, category: 'epic' },
+  'emerald-matrix': { tier: 'Epic', price: 600, category: 'epic' },
+  'royal-amethyst': { tier: 'Epic', price: 650, category: 'epic' },
+  'arctic-tundra': { tier: 'Epic', price: 700, category: 'epic' },
+
+  // ================= PREMIUM (6) =================
+  aurora: { tier: 'Premium', price: 900, category: 'premium' },
+  'neon-city': { tier: 'Premium', price: 950, category: 'premium' },
+  'glass-world': { tier: 'Premium', price: 1000, category: 'premium' },
+  'solar-eclipse': { tier: 'Premium', price: 1200, category: 'premium' },
+  'prism-horizon': { tier: 'Premium', price: 1350, category: 'premium' },
+  'velvet-nebula': { tier: 'Premium', price: 1500, category: 'premium' },
+
+  // ================= LEGENDARY (6 · Last Section) =================
+  'shadow-veil': { tier: 'Legendary', price: 0, category: 'legendary' },
+  'astral-cathedral': { tier: 'Legendary', price: 2000, category: 'legendary' },
+  'quantum-rift': { tier: 'Legendary', price: 2200, category: 'legendary' },
+  'imperial-obsidian': { tier: 'Legendary', price: 2400, category: 'legendary' },
+  'chrono-void': { tier: 'Legendary', price: 2600, category: 'legendary' },
+  'dragon-sanctum': { tier: 'Legendary', price: 3000, category: 'legendary' },
 };
 
 const MUSIC_TIER_MAP: Record<MusicTrackId, { tier: CosmeticTier; price: number }> = {
@@ -568,6 +815,30 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     price: pack.price,
     starterOwned: pack.price === 0,
   })),
+  ...SOUND_EFFECTS.map((fx) => {
+    const pricing = SOUND_EFFECT_PRICE_MAP[fx.id] ?? {
+      tier: 'Basic' as CosmeticTier,
+      price: 120,
+    };
+    return {
+      id: fx.id,
+      category: 'sound-effects' as const,
+      name: fx.name,
+      subtitle: `${fx.textureTag} · ${fx.description}`,
+      tier: pricing.tier,
+      price: pricing.price,
+      starterOwned: pricing.price === 0,
+    };
+  }),
+  ...VISUAL_EFFECT_CATALOG.map((vfx) => ({
+    id: vfx.id,
+    category: 'visual-effects' as const,
+    name: vfx.name,
+    subtitle: `${vfx.textureTag} · ${vfx.subtitle}`,
+    tier: vfx.tier,
+    price: vfx.price,
+    starterOwned: vfx.price === 0,
+  })),
 ];
 
 const SHOP_ITEM_KEY_MAP = new Map<string, ShopCatalogItem>(
@@ -607,8 +878,9 @@ export function getSkinPricing(skinId: string): {
 export function getBackgroundPricing(bgId: BackgroundThemeId): {
   tier: CosmeticTier;
   price: number;
+  category: ShopBgFilterId;
 } {
-  return BG_TIER_MAP[bgId] ?? { tier: 'Basic', price: 150 };
+  return BG_TIER_MAP[bgId] ?? { tier: 'Basic', price: 150, category: 'normal' };
 }
 
 export function getMusicPricing(trackId: MusicTrackId): {
@@ -616,4 +888,162 @@ export function getMusicPricing(trackId: MusicTrackId): {
   price: number;
 } {
   return MUSIC_TIER_MAP[trackId] ?? { tier: 'Basic', price: 200 };
+}
+
+export function getSoundEffectPricing(fxId: SoundEffectId): {
+  tier: CosmeticTier;
+  price: number;
+} {
+  return SOUND_EFFECT_PRICE_MAP[fxId] ?? { tier: 'Basic', price: 120 };
+}
+
+export function getVisualEffectSpec(
+  vfxId: ParticleVariationId,
+): VisualEffectCatalogSpec {
+  return (
+    VISUAL_EFFECT_CATALOG.find((item) => item.id === vfxId) ??
+    VISUAL_EFFECT_CATALOG[0]
+  );
+}
+
+export function getBackgroundsByShopFilter(
+  filter: ShopBgFilterId,
+): BackgroundTheme[] {
+  return BACKGROUND_THEMES.filter(
+    (bg) => getBackgroundPricing(bg.id).category === filter,
+  );
+}
+
+export function getMusicByShopFilter(
+  filter: ShopMusicFilterId,
+): MusicTrackDefinition[] {
+  if (filter === 'all') return [...MUSIC_TRACKS];
+  return MUSIC_TRACKS.filter((track) => {
+    const tier = getMusicPricing(track.id).tier;
+    if (filter === 'basic') return tier === 'Starter' || tier === 'Basic';
+    if (filter === 'rare') return tier === 'Rare' || tier === 'Epic';
+    return tier === 'Premium';
+  });
+}
+
+export interface ShopEffectCatalogEntry {
+  id: string;
+  category: 'sound-effects' | 'visual-effects' | 'sound-packs';
+  kind: 'sound' | 'click' | 'visual' | 'pack';
+  name: string;
+  subtitle: string;
+  textureTag: string;
+  tier: CosmeticTier;
+  price: number;
+  starterOwned: boolean;
+  accentColor: string;
+  secondaryColor: string;
+  soundEffect?: SoundEffectDefinition;
+  visualEffect?: VisualEffectCatalogSpec;
+  soundPack?: SoundPackDefinition;
+}
+
+const CLICK_EVENT_EFFECT_IDS = new Set<SoundEffectId>([
+  'menu-blip',
+  'arcade-turn',
+  'pause-down',
+  'resume-up',
+  'metallic-click',
+]);
+
+const EVENT_ACCENT_COLORS: Record<string, { accent: string; secondary: string }> = {
+  eat: { accent: '#4ADE80', secondary: '#22C55E' },
+  click: { accent: '#38BDF8', secondary: '#818CF8' },
+  collision: { accent: '#FB7185', secondary: '#F43F5E' },
+  gameover: { accent: '#F59E0B', secondary: '#FB923C' },
+  score: { accent: '#FACC15', secondary: '#FDE047' },
+  start: { accent: '#A855F7', secondary: '#C084FC' },
+};
+
+const PACK_ACCENT_COLORS: Record<SoundPackId, { accent: string; secondary: string }> = {
+  'standard-arcade': { accent: '#4ADE80', secondary: '#38BDF8' },
+  'futuristic-synth': { accent: '#38BDF8', secondary: '#A855F7' },
+  'tactile-bounce': { accent: '#F472B6', secondary: '#FACC15' },
+  'impact-retro': { accent: '#F97316', secondary: '#EF4444' },
+};
+
+export function getEffectsByShopFilter(
+  filter: ShopEffectFilterId,
+): ShopEffectCatalogEntry[] {
+  if (filter === 'sound') {
+    return SOUND_EFFECTS.filter((fx) => !CLICK_EVENT_EFFECT_IDS.has(fx.id)).map(
+      (fx) => {
+        const pricing = getSoundEffectPricing(fx.id);
+        const palette = EVENT_ACCENT_COLORS[fx.assignedEvent] ?? EVENT_ACCENT_COLORS.eat;
+        return {
+          id: fx.id,
+          category: 'sound-effects',
+          kind: 'sound',
+          name: fx.name,
+          subtitle: fx.description,
+          textureTag: fx.textureTag,
+          tier: pricing.tier,
+          price: pricing.price,
+          starterOwned: pricing.price === 0,
+          accentColor: palette.accent,
+          secondaryColor: palette.secondary,
+          soundEffect: fx,
+        };
+      },
+    );
+  }
+  if (filter === 'click') {
+    return SOUND_EFFECTS.filter((fx) => CLICK_EVENT_EFFECT_IDS.has(fx.id)).map(
+      (fx) => {
+        const pricing = getSoundEffectPricing(fx.id);
+        return {
+          id: fx.id,
+          category: 'sound-effects',
+          kind: 'click',
+          name: fx.name,
+          subtitle: fx.description,
+          textureTag: fx.textureTag,
+          tier: pricing.tier,
+          price: pricing.price,
+          starterOwned: pricing.price === 0,
+          accentColor: '#38BDF8',
+          secondaryColor: '#818CF8',
+          soundEffect: fx,
+        };
+      },
+    );
+  }
+  if (filter === 'visual') {
+    return VISUAL_EFFECT_CATALOG.map((vfx) => ({
+      id: vfx.id,
+      category: 'visual-effects',
+      kind: 'visual',
+      name: vfx.name,
+      subtitle: vfx.subtitle,
+      textureTag: vfx.textureTag,
+      tier: vfx.tier,
+      price: vfx.price,
+      starterOwned: vfx.price === 0,
+      accentColor: vfx.accentColor,
+      secondaryColor: vfx.secondaryColor,
+      visualEffect: vfx,
+    }));
+  }
+  return SOUND_PACKS.map((pack) => {
+    const palette = PACK_ACCENT_COLORS[pack.id] ?? PACK_ACCENT_COLORS['standard-arcade'];
+    return {
+      id: pack.id,
+      category: 'sound-packs',
+      kind: 'pack',
+      name: pack.name,
+      subtitle: pack.description,
+      textureTag: 'Full Pack',
+      tier: pack.price === 0 ? 'Starter' : 'Sound Pack',
+      price: pack.price,
+      starterOwned: pack.price === 0,
+      accentColor: palette.accent,
+      secondaryColor: palette.secondary,
+      soundPack: pack,
+    };
+  });
 }
