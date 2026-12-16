@@ -89,15 +89,21 @@ test('Restored Shop shares exact 4 skin categories (normal, epic, premium, legen
   }
 
   let save = { ...createDefaultSaveData(), walletBalance: 10000 };
-  const bought = purchaseShopItem(save, 'skins', 'infinite-magnet-snake');
-  assert.equal(bought.ok, true);
-  assert.equal(bought.save.walletBalance, 6000);
-  save = equipOwnedCosmetic(bought.save, 'skins', 'infinite-magnet-snake').save;
+  // Free Legendary ability snake is already owned and equips with 0 coins spent
+  save = equipOwnedCosmetic(save, 'skins', 'infinite-magnet-snake').save;
   assert.equal(save.settings.selectedSkinId, 'infinite-magnet-snake');
+  assert.equal(save.walletBalance, 10000);
+
+  // Paid Legendary prestige skin purchases cleanly and syncs to Wallet
+  const bought = purchaseShopItem(save, 'skins', 'solar-emperor');
+  assert.equal(bought.ok, true);
+  assert.equal(bought.save.walletBalance, 7000);
+  save = equipOwnedCosmetic(bought.save, 'skins', 'solar-emperor').save;
+  assert.equal(save.settings.selectedSkinId, 'solar-emperor');
 
   const inv = getWalletInventory(save);
   const ownedEntry = inv.purchasedLegendarySnakes.find(
-    (s) => s.id === 'infinite-magnet-snake',
+    (s) => s.id === 'solar-emperor',
   );
   assert.ok(ownedEntry);
   assert.equal(ownedEntry.tier, 'Legendary');

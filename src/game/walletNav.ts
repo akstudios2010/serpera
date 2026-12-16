@@ -128,12 +128,15 @@ export function getWalletSkinsCatalog(save: PlayerSaveDataV2): WalletSkinEntry[]
 
   const entries: WalletSkinEntry[] = SNAKE_SKINS.map((skin) => {
     const pricing = getSkinPricing(skin.id);
+    const category = getSkinCategory(skin.id);
     const unlocked = ownedSet.has(skin.id) || pricing.price === 0;
     const equipped = selectedId === skin.id;
     const unlockRequirement = equipped
       ? 'Equipped'
       : unlocked
-        ? 'Unlocked'
+        ? pricing.price === 0 && category === 'legendary'
+          ? 'Free Legendary'
+          : 'Unlocked'
         : pricing.price > 0
           ? `Unlock for ${pricing.price.toLocaleString()} Coins`
           : 'Starter Unlocked';
@@ -145,7 +148,7 @@ export function getWalletSkinsCatalog(save: PlayerSaveDataV2): WalletSkinEntry[]
       styleTag: skin.styleTag,
       rarityLabel: getSkinRarityLabel(skin.id),
       tier: pricing.tier,
-      category: getSkinCategory(skin.id),
+      category,
       price: pricing.price,
       unlocked,
       equipped,

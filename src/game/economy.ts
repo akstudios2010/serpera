@@ -10,6 +10,7 @@ import {
 } from './levels';
 import { getMusicTrackById, isValidMusicTrackId, MUSIC_TRACKS } from './musicTracks';
 import {
+  FREE_LEGENDARY_ABILITY_SKIN_IDS,
   getExclusiveLegendaryAbility,
   getShopItem,
   getSkinAbilityUnlock,
@@ -871,7 +872,11 @@ export function createDefaultSaveData(
 ): PlayerSaveDataV2 {
   const settings = sanitizeSettings(legacySettings ?? null);
   const ownedSkins = Array.from(
-    new Set([...STARTER_SKIN_IDS, settings.selectedSkinId]),
+    new Set([
+      ...STARTER_SKIN_IDS,
+      ...FREE_LEGENDARY_ABILITY_SKIN_IDS,
+      settings.selectedSkinId,
+    ]),
   );
   const ownedBackgrounds = Array.from(
     new Set([...STARTER_BACKGROUND_IDS, settings.selectedBackgroundId]),
@@ -1101,9 +1106,10 @@ export function sanitizeSaveData(
         .slice(0, 120)
     : [];
 
-  // Ownership sets always retain starter cosmetics + currently equipped cosmetics
+  // Ownership sets always retain starter cosmetics + free ability skins + currently equipped cosmetics
   const ownedSkinsSet = new Set<string>([
     ...STARTER_SKIN_IDS,
+    ...FREE_LEGENDARY_ABILITY_SKIN_IDS,
     settings.selectedSkinId,
   ]);
   if (Array.isArray(obj.ownedSkins)) {

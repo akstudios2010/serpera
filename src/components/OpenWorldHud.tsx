@@ -2,11 +2,6 @@ import type { RefObject } from 'react';
 import {
   AlertTriangle,
   Crown,
-  Maximize2,
-  Minimize2,
-  Pause,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type { OpenWorldBoundaryDistanceInfo } from '../game/openWorldEngine';
 import type { GameState, RunSummary } from '../game/types';
@@ -26,10 +21,6 @@ export interface OpenWorldLeaderboardEntry {
 
 interface OpenWorldHudProps {
   gameState: GameState;
-  playerName: string;
-  score: number;
-  playerLength: number;
-  aliveBotCount: number;
   totalBotCount: number;
   totalFoodEatenAllSnakes: number;
   nextRatMilestone: number;
@@ -41,25 +32,17 @@ interface OpenWorldHudProps {
   magnetBarRef?: RefObject<HTMLDivElement | null>;
   shieldBarRef?: RefObject<HTMLDivElement | null>;
   speedBarRef?: RefObject<HTMLDivElement | null>;
-  isAudioMuted: boolean;
   isFullscreen: boolean;
   runSummary: RunSummary | null;
   gameOverSelectedIndex: number;
   onGameOverSelectedIndex: (idx: number) => void;
   onHoverSound: () => void;
-  onTogglePause: () => void;
-  onToggleMute: () => void;
-  onToggleFullscreen: () => void;
   onPlayAgain: () => void;
   onBackToPlayzone: () => void;
 }
 
 export function OpenWorldHud({
   gameState,
-  playerName,
-  score,
-  playerLength,
-  aliveBotCount,
   totalBotCount,
   totalFoodEatenAllSnakes,
   nextRatMilestone,
@@ -71,15 +54,11 @@ export function OpenWorldHud({
   magnetBarRef,
   shieldBarRef,
   speedBarRef,
-  isAudioMuted,
   isFullscreen,
   runSummary,
   gameOverSelectedIndex,
   onGameOverSelectedIndex,
   onHoverSound,
-  onTogglePause,
-  onToggleMute,
-  onToggleFullscreen,
   onPlayAgain,
   onBackToPlayzone,
 }: OpenWorldHudProps) {
@@ -125,84 +104,8 @@ export function OpenWorldHud({
               </span>
             </div>
           )}
-          {/* Top-Left Stats + Utility Controls + Power-Up Bars */}
+          {/* Top-Left Rat Milestone & Power-Up Bars */}
           <div className="absolute top-3.5 left-4 sm:left-5 flex flex-col items-start gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-3.5 rounded-xl border border-white/12 bg-[#090D16]/90 px-3.5 py-2">
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-neutral-400">
-                    {playerName || 'Player'}
-                  </div>
-                  <div
-                    data-testid="openworld-hud-score"
-                    className="font-mono text-lg font-bold text-white tabular-nums leading-tight"
-                  >
-                    {score} pts · Len {playerLength}
-                  </div>
-                </div>
-                <div className="h-7 w-px bg-white/12" aria-hidden="true" />
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-rose-300">
-                    Bots Alive
-                  </div>
-                  <div
-                    data-testid="openworld-hud-bots"
-                    className="font-mono text-lg font-bold text-rose-200 tabular-nums leading-tight"
-                  >
-                    {aliveBotCount}/{totalBotCount}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pointer-events-auto flex items-center gap-1.5">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleMute();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
-                >
-                  {isAudioMuted ? (
-                    <VolumeX className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleFullscreen();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
-                >
-                  {isFullscreen ? (
-                    <Minimize2 className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Maximize2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="openworld-pause-btn"
-                  aria-label={gameState === 'paused' ? 'Resume Game' : 'Pause Game'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onTogglePause();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
-                >
-                  <Pause className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
             <div
               data-testid="openworld-rat-milestone"
               className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider ${

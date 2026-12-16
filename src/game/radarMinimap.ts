@@ -7,6 +7,14 @@ export interface RadarMinimapActor {
   alive: boolean;
 }
 
+export interface RadarMinimapCollectible {
+  id: string;
+  x: number;
+  y: number;
+  entityKind: 'chest' | 'mystery-box';
+  tier: 'normal' | 'epic' | 'premium';
+}
+
 export interface RadarMappedPoint {
   px: number;
   py: number;
@@ -129,6 +137,7 @@ export function drawCircularRadarMinimap(
   cols: number,
   rows: number,
   actors: readonly RadarMinimapActor[],
+  collectibles?: readonly RadarMinimapCollectible[],
 ): void {
   const pad = 7;
   const cx = size * 0.5;
@@ -148,6 +157,32 @@ export function drawCircularRadarMinimap(
   } else {
     ctx.fillStyle = '#070A12';
     ctx.fillRect(0, 0, size, size);
+  }
+
+  // 0. World Chests & Mystery Boxes with pulsing radar beacon rings
+  if (collectibles && collectibles.length > 0) {
+    const pulsePhase = 0.5 + 0.5 * Math.sin(Date.now() * 0.008);
+    for (let i = 0; i < collectibles.length; i++) {
+      const c = collectibles[i];
+      const pt = mapWorldToCircularRadar(c.x, c.y, cols, rows, size, pad);
+      const isChest = c.entityKind === 'chest';
+      const beaconColor = isChest
+        ? '#FACC15'
+        : c.tier === 'premium'
+          ? '#FDE047'
+          : '#38BDF8';
+      ctx.strokeStyle = beaconColor;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(pt.px, pt.py, 4.2 + pulsePhase * 2.2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = beaconColor;
+      ctx.fillRect(pt.px - 2.4, pt.py - 2.4, 4.8, 4.8);
+      ctx.strokeStyle = '#060912';
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(pt.px - 2.4, pt.py - 2.4, 4.8, 4.8);
+    }
   }
 
   // 1. Alive enemy circular dots first (dead bots excluded immediately)

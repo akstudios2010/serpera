@@ -77,6 +77,12 @@ export interface LegendaryAbilityDefinition {
   tierLabel: string;
 }
 
+export const FREE_LEGENDARY_ABILITY_SKIN_IDS = [
+  'infinite-magnet-snake',
+  'infinite-shield-snake',
+  'triple-fruit-snake',
+] as const;
+
 export const LEGENDARY_ABILITIES: readonly LegendaryAbilityDefinition[] = [
   {
     id: 'infinite-magnet',
@@ -86,8 +92,8 @@ export const LEGENDARY_ABILITIES: readonly LegendaryAbilityDefinition[] = [
       'Permanent magnetic field automatically pulls nearby fruits toward your snake with zero cooldown or energy cost.',
     snakeId: 'infinite-magnet-snake',
     snakeName: 'Infinite Magnet Snake',
-    price: 4000,
-    tierLabel: 'Tier 2',
+    price: 0,
+    tierLabel: 'Free Legendary',
   },
   {
     id: 'infinite-shield',
@@ -97,8 +103,8 @@ export const LEGENDARY_ABILITIES: readonly LegendaryAbilityDefinition[] = [
       'Permanent protective barrier absorbs normal collision-based elimination with no duration limit or cooldown.',
     snakeId: 'infinite-shield-snake',
     snakeName: 'Infinite Shield Snake',
-    price: 5000,
-    tierLabel: 'Tier 3',
+    price: 0,
+    tierLabel: 'Free Legendary',
   },
   {
     id: 'triple-fruit',
@@ -108,8 +114,8 @@ export const LEGENDARY_ABILITIES: readonly LegendaryAbilityDefinition[] = [
       'Every normal fruit pickup counts as 3 fruits (+3 score, +3 growth, and 3x fruit progression).',
     snakeId: 'triple-fruit-snake',
     snakeName: 'Triple Fruit Snake',
-    price: 6000,
-    tierLabel: 'Tier 4',
+    price: 0,
+    tierLabel: 'Free Legendary',
   },
 ];
 
@@ -214,9 +220,9 @@ export function getSettingsRowLayout(
 }
 
 export const ABILITY_UNLOCK_SKINS: Record<PremiumAbilityId, readonly string[]> = {
-  'infinite-magnet': ['magna-vortex', 'infinite-magnet-snake', 'obsidian-gold'],
-  'eternal-shield': ['aegis-bastion', 'infinite-shield-snake'],
-  'double-bites': ['twin-fang-sovereign', 'triple-fruit-snake', 'aurora-shift'],
+  'infinite-magnet': ['magna-vortex', 'obsidian-gold'],
+  'eternal-shield': ['aegis-bastion'],
+  'double-bites': ['twin-fang-sovereign', 'aurora-shift'],
 };
 
 export const PREMIUM_ABILITIES: readonly PremiumAbilityDefinition[] = [
@@ -249,11 +255,8 @@ export const PREMIUM_ABILITIES: readonly PremiumAbilityDefinition[] = [
 
 export const SKIN_ABILITY_UNLOCK_MAP: Record<string, PremiumAbilityId> = {
   'magna-vortex': 'infinite-magnet',
-  'infinite-magnet-snake': 'infinite-magnet',
   'aegis-bastion': 'eternal-shield',
-  'infinite-shield-snake': 'eternal-shield',
   'twin-fang-sovereign': 'double-bites',
-  'triple-fruit-snake': 'double-bites',
   // Legacy compatibility for existing players
   'obsidian-gold': 'infinite-magnet',
   'aurora-shift': 'double-bites',
@@ -520,7 +523,7 @@ export const LEGENDARY_SKIN_IDS: readonly string[] = [
 
 export const EPIC_PRICE_TIERS = [1000, 1200, 1500, 1800, 1999] as const;
 export const PREMIUM_PRICE_TIERS = [2000] as const;
-export const LEGENDARY_PRICE_TIERS = [3000, 4000, 5000, 6000] as const;
+export const LEGENDARY_PRICE_TIERS = [3000, 4000, 5000] as const;
 
 const SKIN_TIER_MAP: Record<
   string,
@@ -612,7 +615,7 @@ const SKIN_TIER_MAP: Record<
   'emerald-sovereign': { tier: 'Premium', price: 2000, category: 'premium' },
   'glacial-colossus': { tier: 'Premium', price: 2000, category: 'premium' },
 
-  // ================= LEGENDARY CATEGORY (3,000 – 6,000 Coins · Highest Rarity) =================
+  // ================= LEGENDARY CATEGORY (Free Ability Snakes + 3,000–5,000 Coins) =================
   // Tier 1 (3,000 coins)
   'solar-emperor': { tier: 'Legendary', price: 3000, category: 'legendary' },
   'chrono-spectra': { tier: 'Legendary', price: 3000, category: 'legendary' },
@@ -620,13 +623,13 @@ const SKIN_TIER_MAP: Record<
   // Tier 2 (4,000 coins)
   'magna-vortex': { tier: 'Legendary', price: 4000, category: 'legendary' },
   'aegis-bastion': { tier: 'Legendary', price: 4000, category: 'legendary' },
-  'infinite-magnet-snake': { tier: 'Legendary', price: 4000, category: 'legendary' },
   // Tier 3 (5,000 coins)
   'twin-fang-sovereign': { tier: 'Legendary', price: 5000, category: 'legendary' },
   'imperial-infinity': { tier: 'Legendary', price: 5000, category: 'legendary' },
-  'infinite-shield-snake': { tier: 'Legendary', price: 5000, category: 'legendary' },
-  // Tier 4 (6,000 coins)
-  'triple-fruit-snake': { tier: 'Legendary', price: 6000, category: 'legendary' },
+  // Free Exclusive Ability Legendary Snakes (0 coins · auto-unlocked)
+  'infinite-magnet-snake': { tier: 'Legendary', price: 0, category: 'legendary' },
+  'infinite-shield-snake': { tier: 'Legendary', price: 0, category: 'legendary' },
+  'triple-fruit-snake': { tier: 'Legendary', price: 0, category: 'legendary' },
 };
 
 export function getSkinCategory(skinId: string): SkinCategoryId {
@@ -644,6 +647,9 @@ export function isLegendarySkin(skinId: string): boolean {
 }
 
 export function isHighTierAbilitySkin(skinId: string): boolean {
+  if ((FREE_LEGENDARY_ABILITY_SKIN_IDS as readonly string[]).includes(skinId)) {
+    return false;
+  }
   const cat = getSkinCategory(skinId);
   return cat === 'premium' || cat === 'legendary';
 }
@@ -754,7 +760,7 @@ export const SHOP_CATALOG: ShopCatalogItem[] = [
     const isLeg = pricing.category === 'legendary';
     const exclusiveLeg = getExclusiveLegendaryAbility(resolvedSkin.id);
     const abilityUnlock =
-      isPrem || isLeg
+      (isPrem || isLeg) && !exclusiveLeg
         ? (getSkinAbilityUnlock(resolvedSkin.id) ?? 'infinite-magnet')
         : undefined;
     const subtitle = exclusiveLeg

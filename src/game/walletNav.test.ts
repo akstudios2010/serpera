@@ -42,7 +42,7 @@ test('Wallet catalogs separate unlocked/equipped items first and list all skins,
   let save = createDefaultSaveData();
   save.walletBalance = 5000;
 
-  const boughtSkin = purchaseShopItem(save, 'skins', 'infinite-magnet-snake');
+  const boughtSkin = purchaseShopItem(save, 'skins', 'solar-emperor');
   assert.equal(boughtSkin.ok, true);
   save = boughtSkin.save;
 
@@ -62,7 +62,10 @@ test('Wallet catalogs separate unlocked/equipped items first and list all skins,
   );
   const magEntry = skins.find((s) => s.id === 'infinite-magnet-snake');
   assert.equal(magEntry?.unlocked, true);
+  assert.equal(magEntry?.price, 0);
   assert.ok(magEntry?.exclusiveAbility);
+  const solarEntry = skins.find((s) => s.id === 'solar-emperor');
+  assert.equal(solarEntry?.unlocked, true);
 
   const bgs = getWalletBackgroundsCatalog(save);
   assert.equal(bgs.length, BACKGROUND_THEMES.length);

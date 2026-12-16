@@ -856,7 +856,9 @@ export function WalletScreen({
                                 </span>
                               ) : (
                                 <span className="font-mono text-[9px] font-bold uppercase text-emerald-300">
-                                  Unlocked
+                                  {entry.price === 0 && entry.category === 'legendary'
+                                    ? 'Free'
+                                    : 'Unlocked'}
                                 </span>
                               )}
                             </div>

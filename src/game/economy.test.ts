@@ -47,6 +47,7 @@ import {
 import { MUSIC_TRACKS } from './musicTracks';
 import {
   EPIC_PRICE_TIERS,
+  FREE_LEGENDARY_ABILITY_SKIN_IDS,
   getBackgroundsByShopFilter,
   getEffectsByShopFilter,
   getEquippedPowerSnakeAbility,
@@ -1108,22 +1109,36 @@ test('Snake Skins partition cleanly into Normal, Epic (no 3000-coin skins), Prem
 
   for (const skin of legendary) {
     const pricing = getSkinPricing(skin.id);
-    assert.ok(
-      (LEGENDARY_PRICE_TIERS as readonly number[]).includes(pricing.price),
-      `Legendary skin ${skin.id} price ${pricing.price} must be in LEGENDARY_PRICE_TIERS`,
-    );
+    if ((FREE_LEGENDARY_ABILITY_SKIN_IDS as readonly string[]).includes(skin.id)) {
+      assert.equal(pricing.price, 0, `Free Legendary ability snake ${skin.id} must have price 0`);
+    } else {
+      assert.ok(
+        (LEGENDARY_PRICE_TIERS as readonly number[]).includes(pricing.price),
+        `Legendary skin ${skin.id} price ${pricing.price} must be in LEGENDARY_PRICE_TIERS`,
+      );
+    }
     assert.equal(isLegendarySkin(skin.id), true);
     assert.equal(isPremiumSkin(skin.id), false);
   }
 
-  // Exact prices & exclusive abilities for the 3 new Legendary snakes
+  // Exact free prices (0 coins) & exclusive abilities for the 3 Legendary ability snakes
   assert.equal(LEGENDARY_ABILITIES.length, 3);
-  assert.equal(getSkinPricing('infinite-magnet-snake').price, 4000);
+  assert.equal(getSkinPricing('infinite-magnet-snake').price, 0);
   assert.equal(getExclusiveLegendaryAbility('infinite-magnet-snake')?.id, 'infinite-magnet');
-  assert.equal(getSkinPricing('infinite-shield-snake').price, 5000);
+  assert.equal(getSkinPricing('infinite-shield-snake').price, 0);
   assert.equal(getExclusiveLegendaryAbility('infinite-shield-snake')?.id, 'infinite-shield');
-  assert.equal(getSkinPricing('triple-fruit-snake').price, 6000);
+  assert.equal(getSkinPricing('triple-fruit-snake').price, 0);
   assert.equal(getExclusiveLegendaryAbility('triple-fruit-snake')?.id, 'triple-fruit');
+
+  // All 3 free Legendary ability snakes are owned on default save with 0 coins and equippable immediately
+  const starterSave = createDefaultSaveData();
+  for (const freeLegId of FREE_LEGENDARY_ABILITY_SKIN_IDS) {
+    assert.ok(starterSave.ownedSkins.includes(freeLegId));
+    const equipRes = equipOwnedCosmetic(starterSave, 'skins', freeLegId);
+    assert.equal(equipRes.ok, true);
+    assert.equal(equipRes.save.settings.selectedSkinId, freeLegId);
+    assert.equal(equipRes.save.walletBalance, 0);
+  }
 
   // Former 3,000-coin Epic skins now live in Legendary (3,000-5,000 tiers)
   for (const movedId of ['solar-emperor', 'chrono-spectra', 'astral-dragon', 'magna-vortex', 'aegis-bastion', 'twin-fang-sovereign', 'imperial-infinity']) {
@@ -1137,23 +1152,23 @@ test('Snake Skins partition cleanly into Normal, Epic (no 3000-coin skins), Prem
   assert.equal(hasUnlockedPremiumAbility(epicOnlyOwned, 'eternal-shield'), false);
   assert.equal(hasUnlockedPremiumAbility(epicOnlyOwned, 'double-bites'), false);
 
-  // Owning ANY Premium or Legendary skin grants all 3 toggleable Settings abilities
+  // Owning ANY paid Premium or paid Legendary skin grants all 3 toggleable Settings abilities
   const singlePremiumOwned = [...STARTER_SKIN_IDS, premium[0].id];
   assert.equal(hasUnlockedPremiumAbility(singlePremiumOwned, 'infinite-magnet'), true);
   assert.equal(hasUnlockedPremiumAbility(singlePremiumOwned, 'eternal-shield'), true);
   assert.equal(hasUnlockedPremiumAbility(singlePremiumOwned, 'double-bites'), true);
 
-  // Buying a new Exclusive Legendary skin preserves existing coins and previously owned skins
+  // Buying a paid Legendary skin preserves existing coins and previously owned skins
   let save = {
     ...createDefaultSaveData(),
     walletBalance: 10000,
-    ownedSkins: [...STARTER_SKIN_IDS, 'solar-emperor'],
+    ownedSkins: [...STARTER_SKIN_IDS, ...FREE_LEGENDARY_ABILITY_SKIN_IDS, 'solar-emperor'],
   };
-  const buyTriple = purchaseShopItem(save, 'skins', 'triple-fruit-snake');
-  assert.equal(buyTriple.ok, true);
-  assert.equal(buyTriple.save.walletBalance, 4000);
-  assert.ok(buyTriple.save.ownedSkins.includes('solar-emperor'));
-  assert.ok(buyTriple.save.ownedSkins.includes('triple-fruit-snake'));
+  const buyMagna = purchaseShopItem(save, 'skins', 'magna-vortex');
+  assert.equal(buyMagna.ok, true);
+  assert.equal(buyMagna.save.walletBalance, 6000);
+  assert.ok(buyMagna.save.ownedSkins.includes('solar-emperor'));
+  assert.ok(buyMagna.save.ownedSkins.includes('magna-vortex'));
 });
 
 test('100-level color progression covers levels 51-100, preserves legacy Level 50 progress, and unlocks Level 51', () => {
@@ -1291,30 +1306,40 @@ test('getWalletInventory returns strictly owned items and excludes locked shop i
   const starterSave = createDefaultSaveData();
   const starterWallet = getWalletInventory(starterSave);
 
-  assert.equal(starterWallet.purchasedLegendarySnakes.length, 0);
-  assert.equal(starterWallet.unlockedSpecialAbilities.length, 0);
+  // Starter save includes the 3 free Legendary ability snakes, and excludes all paid locked skins
+  assert.equal(starterWallet.purchasedLegendarySnakes.length, 3);
+  assert.equal(
+    starterWallet.unlockedSpecialAbilities.filter((a) => a.kind === 'premium').length,
+    0,
+  );
+  assert.equal(
+    starterWallet.unlockedSpecialAbilities.filter((a) => a.kind === 'legendary').length,
+    3,
+  );
   assert.equal(starterWallet.collectedItems.length, 0);
   assert.equal(
     starterWallet.ownedSnakeSkins.every((s) => starterSave.ownedSkins.includes(s.id)),
     true,
   );
   assert.equal(
-    starterWallet.ownedSnakeSkins.some((s) => s.id === 'infinite-magnet-snake'),
+    starterWallet.purchasedLegendarySnakes.some((s) => s.id === 'solar-emperor'),
     false,
   );
 
-  // Purchase Infinite Magnet Snake and verify Wallet reflects the owned Legendary snake + abilities
+  // Purchase Solar Emperor and verify Wallet reflects the owned paid Legendary snake + abilities
   const richSave = { ...starterSave, walletBalance: 5000 };
-  const bought = purchaseShopItem(richSave, 'skins', 'infinite-magnet-snake');
+  const bought = purchaseShopItem(richSave, 'skins', 'solar-emperor');
   assert.equal(bought.ok, true);
   const updatedWallet = getWalletInventory(bought.save);
-  assert.equal(updatedWallet.purchasedLegendarySnakes.length, 1);
-  assert.equal(updatedWallet.purchasedLegendarySnakes[0].id, 'infinite-magnet-snake');
+  assert.equal(updatedWallet.purchasedLegendarySnakes.length, 4);
+  assert.ok(
+    updatedWallet.purchasedLegendarySnakes.some((s) => s.id === 'solar-emperor'),
+  );
   assert.ok(
     updatedWallet.unlockedSpecialAbilities.some((a) => a.kind === 'legendary'),
   );
   assert.equal(
-    updatedWallet.purchasedLegendarySnakes.some((s) => s.id === 'triple-fruit-snake'),
+    updatedWallet.purchasedLegendarySnakes.some((s) => s.id === 'magna-vortex'),
     false,
   );
 });
@@ -1516,7 +1541,15 @@ test('getShopSkinsByCategory partitions all skins cleanly across the 4 restored 
   assert.ok(normal.every((i) => i.skinCategory === 'normal' && i.price < 1000));
   assert.ok(epic.every((i) => i.skinCategory === 'epic' && i.price >= 1000 && i.price < 2000));
   assert.ok(premium.every((i) => i.skinCategory === 'premium' && i.price >= 2000 && i.price < 3000));
-  assert.ok(legendary.every((i) => i.skinCategory === 'legendary' && i.price >= 3000));
+  assert.ok(
+    legendary.every(
+      (i) =>
+        i.skinCategory === 'legendary' &&
+        ((FREE_LEGENDARY_ABILITY_SKIN_IDS as readonly string[]).includes(i.id)
+          ? i.price === 0 && i.starterOwned === true
+          : i.price >= 3000),
+    ),
+  );
 
   const allCategorizedIds = new Set([
     ...normal.map((i) => i.id),

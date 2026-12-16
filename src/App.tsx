@@ -8595,9 +8595,6 @@ export default function App() {
       {gameMode === 'limited' && (
         <LimitedTimeHud
           gameState={gameState}
-          playerName={saveData.playerName}
-          score={limitedHud.score}
-          foodCollected={limitedHud.foodCollected}
           foodGoal={limitedHud.foodGoal}
           remainingMs={limitedHud.remainingMs}
           activePowerUpHud={powerUpHud}
@@ -8605,10 +8602,6 @@ export default function App() {
           shieldBarRef={shieldBarRef}
           speedBarRef={speedBarRef}
           ratBarRef={ratBarRef}
-          isAudioMuted={
-            settings.muted ||
-            (!limitedConfig.sfxEnabled && !limitedConfig.musicEnabled)
-          }
           isFullscreen={isFullscreen}
           runSummary={runSummary}
           gameOverSelectedIndex={gameOverSelectedIndex}
@@ -8617,27 +8610,6 @@ export default function App() {
             setGameOverSelectedIndex(idx);
           }}
           onHoverSound={() => soundManager.playMenuMove()}
-          onTogglePause={togglePause}
-          onToggleMute={() => {
-            const cfg = limitedConfigRef.current;
-            const currentlyMuted =
-              settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
-            if (currentlyMuted) {
-              if (settingsRef.current.muted) {
-                handleUpdateSettings({ muted: false });
-              }
-              handleUpdateLimitedConfig({
-                musicEnabled: true,
-                sfxEnabled: true,
-              });
-            } else {
-              handleUpdateLimitedConfig({
-                musicEnabled: false,
-                sfxEnabled: false,
-              });
-            }
-          }}
-          onToggleFullscreen={() => void toggleFullscreen()}
           onPlayAgain={restartActiveMode}
           onBackToPlayzone={goToPlayzone}
         />
@@ -8646,10 +8618,6 @@ export default function App() {
       {gameMode === 'openworld' && (
         <OpenWorldHud
           gameState={gameState}
-          playerName={saveData.playerName}
-          score={openWorldHud.score}
-          playerLength={openWorldHud.playerLength}
-          aliveBotCount={openWorldHud.aliveBotCount}
           totalBotCount={openWorldHud.totalBotCount}
           totalFoodEatenAllSnakes={openWorldHud.totalFoodEatenAllSnakes}
           nextRatMilestone={openWorldHud.nextRatMilestone}
@@ -8661,10 +8629,6 @@ export default function App() {
           magnetBarRef={magnetBarRef}
           shieldBarRef={shieldBarRef}
           speedBarRef={speedBarRef}
-          isAudioMuted={
-            settings.muted ||
-            (!openWorldConfig.sfxEnabled && !openWorldConfig.musicEnabled)
-          }
           isFullscreen={isFullscreen}
           runSummary={runSummary}
           gameOverSelectedIndex={gameOverSelectedIndex}
@@ -8673,27 +8637,6 @@ export default function App() {
             setGameOverSelectedIndex(idx);
           }}
           onHoverSound={() => soundManager.playMenuMove()}
-          onTogglePause={togglePause}
-          onToggleMute={() => {
-            const cfg = openWorldConfigRef.current;
-            const currentlyMuted =
-              settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
-            if (currentlyMuted) {
-              if (settingsRef.current.muted) {
-                handleUpdateSettings({ muted: false });
-              }
-              handleUpdateOpenWorldConfig({
-                musicEnabled: true,
-                sfxEnabled: true,
-              });
-            } else {
-              handleUpdateOpenWorldConfig({
-                musicEnabled: false,
-                sfxEnabled: false,
-              });
-            }
-          }}
-          onToggleFullscreen={() => void toggleFullscreen()}
           onPlayAgain={restartActiveMode}
           onBackToPlayzone={goToPlayzone}
         />
@@ -8704,37 +8647,12 @@ export default function App() {
           gameState={gameState}
           simState={snake3dHud}
           minimapCanvasRef={snake3dMinimapCanvasRef}
-          isAudioMuted={
-            settings.muted ||
-            (!snake3dConfig.sfxEnabled && !snake3dConfig.musicEnabled)
-          }
           isFullscreen={isFullscreen}
           pauseSelectedIndex={pauseSelectedIndex}
           onPauseSelectedIndex={(idx) => {
             pauseSelectedRef.current = idx;
             setPauseSelectedIndex(idx);
           }}
-          onToggleMute={() => {
-            const cfg = snake3dConfigRef.current;
-            const currentlyMuted =
-              settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
-            if (currentlyMuted) {
-              if (settingsRef.current.muted) {
-                handleUpdateSettings({ muted: false });
-              }
-              handleUpdateSnake3DConfig({
-                musicEnabled: true,
-                sfxEnabled: true,
-              });
-            } else {
-              handleUpdateSnake3DConfig({
-                musicEnabled: false,
-                sfxEnabled: false,
-              });
-            }
-          }}
-          onToggleFullscreen={() => void toggleFullscreen()}
-          onTogglePause={togglePause}
           onResume={resumeGame}
           onRestart={restartActiveMode}
           onBackToPlayzone={goToPlayzone}
@@ -8757,19 +8675,6 @@ export default function App() {
         shieldBarRef={shieldBarRef}
         speedBarRef={speedBarRef}
         ratBarRef={ratBarRef}
-        isAudioMuted={
-          gameMode === 'limited'
-            ? settings.muted ||
-              (!limitedConfig.sfxEnabled && !limitedConfig.musicEnabled)
-            : gameMode === 'openworld'
-              ? settings.muted ||
-                (!openWorldConfig.sfxEnabled && !openWorldConfig.musicEnabled)
-              : gameMode === '3d'
-                ? settings.muted ||
-                  (!snake3dConfig.sfxEnabled && !snake3dConfig.musicEnabled)
-                : settings.muted ||
-                  (!settings.soundEnabled && !settings.musicEnabled)
-        }
         isFullscreen={isFullscreen}
         selectedSkinId={activeSkinIdForHud}
         snake3dBackgroundId={snake3dConfig.backgroundId}
@@ -8785,43 +8690,11 @@ export default function App() {
           gameOverSelectedRef.current = idx;
           setGameOverSelectedIndex(idx);
         }}
-        onTogglePause={togglePause}
         onResume={resumeGame}
         onRestart={restartActiveMode}
         onMainMenu={goToMainMenu}
         onBackToPlayzone={goToPlayzone}
         onLevelSelect={goToLevelSelect}
-        onToggleMute={() => {
-          const mode = gameModeRef.current;
-          if (mode === 'limited') {
-            const cfg = limitedConfigRef.current;
-            const muted = settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
-            if (muted) {
-              if (settingsRef.current.muted) handleUpdateSettings({ muted: false });
-              handleUpdateLimitedConfig({ musicEnabled: true, sfxEnabled: true });
-            } else {
-              handleUpdateLimitedConfig({ musicEnabled: false, sfxEnabled: false });
-            }
-          } else if (mode === 'openworld') {
-            const cfg = openWorldConfigRef.current;
-            const muted = settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
-            if (muted) {
-              if (settingsRef.current.muted) handleUpdateSettings({ muted: false });
-              handleUpdateOpenWorldConfig({ musicEnabled: true, sfxEnabled: true });
-            } else {
-              handleUpdateOpenWorldConfig({ musicEnabled: false, sfxEnabled: false });
-            }
-          } else {
-            const s = settingsRef.current;
-            const muted = s.muted || (!s.soundEnabled && !s.musicEnabled);
-            if (muted) {
-              handleUpdateSettings({ muted: false, soundEnabled: true, musicEnabled: true });
-            } else {
-              handleUpdateSettings({ muted: true });
-            }
-          }
-        }}
-        onToggleFullscreen={() => void toggleFullscreen()}
         onHoverSound={() => soundManager.playMenuMove()}
         achievementToast={achievementToast}
       />

@@ -318,7 +318,7 @@ export const SKIN_CATEGORY_META: Record<
   },
   legendary: {
     label: 'LEGENDARY',
-    rangeLabel: '3,000–6,000 Coins',
+    rangeLabel: 'Free · 3k–5k Coins',
     tabActiveClass:
       'border-amber-300 bg-gradient-to-b from-amber-500/36 via-purple-700/42 to-amber-600/26 text-amber-50 ring-2 ring-amber-300/90 shadow-[0_0_24px_rgba(245,158,11,0.34)]',
     tabIdleClass:
@@ -418,9 +418,11 @@ export function SkinCatalogBrowser({
   };
 
   const unownedLabel =
-    actionLabelMode === 'buy'
-      ? `Buy · ${focusedSkinPricing.price.toLocaleString()}`
-      : `Unlock ${focusedSkinPricing.price.toLocaleString()}`;
+    focusedSkinPricing.price === 0
+      ? 'Claim Free'
+      : actionLabelMode === 'buy'
+        ? `Buy · ${focusedSkinPricing.price.toLocaleString()}`
+        : `Unlock ${focusedSkinPricing.price.toLocaleString()}`;
 
   return (
     <div className="flex flex-col items-center">
@@ -552,7 +554,16 @@ export function SkinCatalogBrowser({
                   data-testid="selected-skin-status"
                   className="rounded border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-cyan-200"
                 >
-                  Owned
+                  {focusedSkinPricing.price === 0 && focusedSkinCatId === 'legendary'
+                    ? 'Free · Owned'
+                    : 'Owned'}
+                </span>
+              ) : focusedSkinPricing.price === 0 ? (
+                <span
+                  data-testid="selected-skin-status"
+                  className="rounded border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300"
+                >
+                  Free
                 </span>
               ) : (
                 <span
@@ -620,10 +631,16 @@ export function SkinCatalogBrowser({
                     </div>
                     <div className="flex items-center justify-between gap-1.5 border-t border-amber-300/20 pt-1.5 font-mono text-[10px] font-bold text-amber-300">
                       <span className="text-amber-200/90">{ab.snakeName}</span>
-                      <span className="shrink-0 inline-flex items-center gap-0.5 rounded border border-amber-300/40 bg-black/40 px-1.5 py-0.5">
-                        <SnakeCoinIcon className="h-2.5 w-2.5" />
-                        {ab.price.toLocaleString()}
-                      </span>
+                      {ab.price === 0 ? (
+                        <span className="shrink-0 inline-flex items-center gap-1 rounded border border-emerald-300/45 bg-emerald-500/15 px-1.5 py-0.5 text-emerald-200 uppercase">
+                          Free · No Coins Required
+                        </span>
+                      ) : (
+                        <span className="shrink-0 inline-flex items-center gap-0.5 rounded border border-amber-300/40 bg-black/40 px-1.5 py-0.5">
+                          <SnakeCoinIcon className="h-2.5 w-2.5" />
+                          {ab.price.toLocaleString()}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -754,7 +771,7 @@ export function SkinCatalogBrowser({
                       <Check className="h-2.5 w-2.5 stroke-[3]" aria-hidden="true" />
                       Equipped
                     </span>
-                  ) : !isOwned ? (
+                  ) : !isOwned && skinPrice > 0 ? (
                     <span className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-amber-300 border border-amber-400/35">
                       <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                     </span>
@@ -784,6 +801,10 @@ export function SkinCatalogBrowser({
                   ) : isOwned ? (
                     <span className="font-semibold text-cyan-300 uppercase">
                       {skinPrice === 0 ? 'Free' : 'Owned'}
+                    </span>
+                  ) : skinPrice === 0 ? (
+                    <span className="font-bold text-emerald-300 uppercase">
+                      Free
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 font-bold text-amber-300 tabular-nums">
@@ -857,14 +878,16 @@ export function SkinCatalogBrowser({
           }}
           className={`flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border text-xs sm:text-sm font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap ${
             !isFocusedSkinOwned
-              ? 'border-amber-400 bg-amber-500 text-black hover:bg-amber-400'
+              ? focusedSkinPricing.price === 0
+                ? 'border-emerald-400 bg-emerald-500 text-black hover:bg-emerald-400'
+                : 'border-amber-400 bg-amber-500 text-black hover:bg-amber-400'
               : isSkinEquipped
                 ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                 : 'border-blue-400 bg-blue-600 text-white hover:bg-blue-500'
           } ${focusBtnClass(focusRow === 2 && focusCol === 0)}`}
         >
           {isSkinEquipped && <Check className="h-4 w-4" aria-hidden="true" />}
-          {!isFocusedSkinOwned && (
+          {!isFocusedSkinOwned && focusedSkinPricing.price > 0 && (
             <SnakeCoinIcon className="h-4 w-4 shrink-0" />
           )}
           <span>

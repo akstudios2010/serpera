@@ -1,21 +1,13 @@
 import type { RefObject } from 'react';
 import {
   Clock,
-  Maximize2,
-  Minimize2,
-  Pause,
   Trophy,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type { GameState, RunSummary } from '../game/types';
 import type { PowerUpHudFlags } from './GameOverlays';
 
 interface LimitedTimeHudProps {
   gameState: GameState;
-  playerName: string;
-  score: number;
-  foodCollected: number;
   foodGoal: number;
   remainingMs: number;
   activePowerUpHud: PowerUpHudFlags;
@@ -23,15 +15,11 @@ interface LimitedTimeHudProps {
   shieldBarRef?: RefObject<HTMLDivElement | null>;
   speedBarRef?: RefObject<HTMLDivElement | null>;
   ratBarRef?: RefObject<HTMLDivElement | null>;
-  isAudioMuted: boolean;
   isFullscreen: boolean;
   runSummary: RunSummary | null;
   gameOverSelectedIndex: number;
   onGameOverSelectedIndex: (idx: number) => void;
   onHoverSound: () => void;
-  onTogglePause: () => void;
-  onToggleMute: () => void;
-  onToggleFullscreen: () => void;
   onPlayAgain: () => void;
   onBackToPlayzone: () => void;
 }
@@ -51,9 +39,6 @@ export function formatCountdownLabel(ms: number): string {
 
 export function LimitedTimeHud({
   gameState,
-  playerName,
-  score,
-  foodCollected,
   foodGoal,
   remainingMs,
   activePowerUpHud,
@@ -61,15 +46,11 @@ export function LimitedTimeHud({
   shieldBarRef,
   speedBarRef,
   ratBarRef,
-  isAudioMuted,
   isFullscreen,
   runSummary,
   gameOverSelectedIndex,
   onGameOverSelectedIndex,
   onHoverSound,
-  onTogglePause,
-  onToggleMute,
-  onToggleFullscreen,
   onPlayAgain,
   onBackToPlayzone,
 }: LimitedTimeHudProps) {
@@ -81,37 +62,11 @@ export function LimitedTimeHud({
     <>
       {showHud && (
         <div
-          className="fixed inset-x-0 top-0 z-10 flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 pointer-events-none"
+          className="fixed inset-0 z-10 pointer-events-none"
           aria-label="Limited Time HUD"
         >
-          {/* Top-Left: Player + Score + Food Goal + Power-ups */}
-          <div className="flex flex-col items-start gap-2">
-            <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-white/12 bg-[#090D16]/92 px-3.5 py-2">
-              <div className="flex flex-col">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-neutral-400">
-                  {playerName || 'Player'}
-                </span>
-                <span
-                  data-testid="limited-hud-score"
-                  className="font-mono text-lg font-bold text-white tabular-nums leading-tight"
-                >
-                  Score: {score}
-                </span>
-              </div>
-              <div className="h-7 w-px bg-white/12" aria-hidden="true" />
-              <div className="flex flex-col">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-cyan-300">
-                  Food Goal
-                </span>
-                <span
-                  data-testid="limited-hud-food"
-                  className="font-mono text-lg font-bold text-cyan-200 tabular-nums leading-tight"
-                >
-                  {foodCollected} / {foodGoal}
-                </span>
-              </div>
-            </div>
-
+          {/* Top-Left: Active Power-Up Bars */}
+          <div className="absolute top-3.5 left-4 sm:left-5 flex flex-col items-start gap-2">
             {(activePowerUpHud.magnet ||
               activePowerUpHud.shield ||
               activePowerUpHud.speed ||
@@ -176,7 +131,7 @@ export function LimitedTimeHud({
           {/* Top-Center: Large Countdown Timer */}
           <div
             data-testid="limited-hud-timer"
-            className={`flex items-center gap-2 rounded-xl border px-4 py-2 ${
+            className={`absolute top-3.5 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-xl border px-4 py-2 ${
               urgent
                 ? 'border-red-400/70 bg-red-950/90 text-red-200'
                 : 'border-white/15 bg-[#090D16]/92 text-white'
@@ -189,55 +144,6 @@ export function LimitedTimeHud({
             <span className="font-mono text-2xl font-extrabold tabular-nums leading-none">
               {formatCountdownLabel(remainingMs)}
             </span>
-          </div>
-
-          {/* Top-Right: Audio / Fullscreen / Pause */}
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleMute();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
-            >
-              {isAudioMuted ? (
-                <VolumeX className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Volume2 className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleFullscreen();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="limited-pause-btn"
-              aria-label={gameState === 'paused' ? 'Resume Game' : 'Pause Game'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onTogglePause();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
-            >
-              <Pause className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         </div>
       )}

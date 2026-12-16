@@ -15,8 +15,17 @@ import {
   type FoodClusterTier,
   type OpenWorldBoundaryDistanceInfo,
 } from './openWorldEngine';
+import {
+  ETERNAL_SHIELD_COOLDOWN_MS,
+  ETERNAL_SHIELD_FLASH_MS,
+  MAGNET_PULL_SPEED_CELLS_PER_SEC,
+  MAGNET_RADIUS_CELLS,
+  getFoodCountIncrement,
+  getFoodRewardMultiplier,
+} from './powerups';
 import { DEFAULT_SKIN_ID, getSkinById, SNAKE_SKINS } from './skins';
 import type {
+  ActivePlayerAbilities,
   Direction,
   GridPoint,
   NaturalFoodId,
@@ -93,6 +102,8 @@ export interface Snake3DActor {
   shieldMs: number;
   speedMs: number;
   doubleFoodMs: number;
+  eternalShieldCooldownMs?: number;
+  eternalShieldFlashMs?: number;
 }
 
 export interface Fruit3DItem {
@@ -136,9 +147,11 @@ export interface Snake3DState {
 export interface Snake3DStepResult {
   state: Snake3DState;
   playerAte: { x: number; z: number; kind: Fruit3DType }[];
+  playerFoodCountDelta?: number;
   playerPickedPowerUp: PowerUp3DKind | null;
   playerKilledBot: boolean;
   playerDied: boolean;
+  eternalShieldTriggered?: boolean;
   hudChanged: boolean;
 }
 
@@ -426,6 +439,8 @@ export function createInitialSnake3DState(
     shieldMs: 0,
     speedMs: 0,
     doubleFoodMs: 0,
+    eternalShieldCooldownMs: 0,
+    eternalShieldFlashMs: 0,
   };
 
   const snakes: Snake3DActor[] = [player];
@@ -912,14 +927,17 @@ export function stepSnake3DState(
   state: Snake3DState,
   dtMs: number,
   rng: () => number = Math.random,
+  abilities?: ActivePlayerAbilities,
 ): Snake3DStepResult {
   if (state.status !== 'playing' || dtMs <= 0) {
     return {
       state,
       playerAte: [],
+      playerFoodCountDelta: 0,
       playerPickedPowerUp: null,
       playerKilledBot: false,
       playerDied: false,
+      eternalShieldTriggered: false,
       hudChanged: false,
     };
   }
@@ -941,9 +959,11 @@ export function stepSnake3DState(
         introElapsedMs: Math.min(totalIntroMs, nextIntroElapsed),
       },
       playerAte: [],
+      playerFoodCountDelta: 0,
       playerPickedPowerUp: null,
       playerKilledBot: false,
       playerDied: false,
+      eternalShieldTriggered: false,
       hudChanged: nextPhase !== state.introPhase,
     };
   }
@@ -954,6 +974,8 @@ export function stepSnake3DState(
   let hudChanged = false;
   let playerKilledBot = false;
   let playerDied = false;
+  let eternalShieldTriggered = false;
+  let playerFoodCountDelta = 0;
   let deathReason: Snake3DState['deathReason'] = state.deathReason ?? null;
   let killerName: Snake3DState['killerName'] = state.killerName ?? null;
   let playerPickedPowerUp: PowerUp3DKind | null = null;
@@ -968,6 +990,8 @@ export function stepSnake3DState(
     shieldMs: Math.max(0, s.shieldMs - dtMs),
     speedMs: Math.max(0, s.speedMs - dtMs),
     doubleFoodMs: Math.max(0, s.doubleFoodMs - dtMs),
+    eternalShieldCooldownMs: Math.max(0, (s.eternalShieldCooldownMs ?? 0) - dtMs),
+    eternalShieldFlashMs: Math.max(0, (s.eternalShieldFlashMs ?? 0) - dtMs),
   }));
 
   // Respawn dead bots safely inside Open World bounds after respawn cooldown
@@ -1005,52 +1029,88 @@ export function stepSnake3DState(
   let nextPowerUpId = state.nextPowerUpId;
   let powerUpSpawnTimerMs = state.powerUpSpawnTimerMs - dtMs;
 
-  // Non-wrapping Open World Magnet pull for active snakes
-  for (const s of snakes) {
-    if (!s.alive || s.magnetMs <= 0 || !s.segments[0]) continue;
-    const hx = s.segments[0].x;
-    const hz = s.segments[0].y;
-    for (const f of fruits) {
-      const dx = hx - f.floatX;
-      const dz = hz - f.floatZ;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= 5.5 && dist > 0.001) {
-        const pull = Math.min(dist, 8.5 * dtSec);
-        f.floatX = Math.max(0, Math.min(gridSize - 1, f.floatX + (dx / dist) * pull));
-        f.floatZ = Math.max(0, Math.min(gridSize - 1, f.floatZ + (dz / dist) * pull));
-        f.x = Math.max(0, Math.min(gridSize - 1, Math.round(f.floatX)));
-        f.z = Math.max(0, Math.min(gridSize - 1, Math.round(f.floatZ)));
-        f.pulledById = s.id;
-      }
-    }
-  }
+  const hasSnakeMagnet = (s: Snake3DActor): boolean =>
+    s.magnetMs > 0 || (!s.isBot && Boolean(abilities?.infiniteMagnet));
 
-  // Magnet direct capture
-  const uncollectedFruits: Fruit3DItem[] = [];
+  const getSnakeWorldHeadXZ = (s: Snake3DActor): [number, number] => {
+    const h = s.segments[0];
+    const p = s.prevSegments[0] ?? h;
+    const stepMs = getEffective3DStepMs(s, state.speedPreset ?? 'standard');
+    const t = Math.max(0, Math.min(1, s.moveAccumulatorMs / Math.max(1, stepMs)));
+    return [p.x + (h.x - p.x) * t, p.y + (h.y - p.y) * t];
+  };
+
+  // Non-wrapping Open World Magnet pull toward nearest active magnetized snake
+  const remainingPullFruits: Fruit3DItem[] = [];
   for (const f of fruits) {
-    let eater: Snake3DActor | null = null;
+    let bestCollector: Snake3DActor | null = null;
+    let bestDist = Infinity;
+    let bestCaptureDist = Infinity;
+    let bestPullDx = 0;
+    let bestPullDz = 0;
+
     for (const s of snakes) {
-      if (!s.alive || s.magnetMs <= 0 || !s.segments[0]) continue;
-      const dx = f.floatX - s.segments[0].x;
-      const dz = f.floatZ - s.segments[0].y;
-      if (Math.hypot(dx, dz) <= 0.72) {
-        eater = s;
-        break;
+      if (!s.alive || !s.segments[0] || !hasSnakeMagnet(s)) continue;
+      const [ihx, ihz] = getSnakeWorldHeadXZ(s);
+      const dxInterp = ihx - f.floatX;
+      const dzInterp = ihz - f.floatZ;
+      const distInterp = Math.hypot(dxInterp, dzInterp);
+      const distGrid = Math.hypot(s.segments[0].x - f.floatX, s.segments[0].y - f.floatZ);
+      const captureDist = Math.min(distInterp, distGrid);
+      if (captureDist <= MAGNET_RADIUS_CELLS && captureDist < bestDist) {
+        bestDist = captureDist;
+        bestCaptureDist = captureDist;
+        bestCollector = s;
+        bestPullDx = dxInterp;
+        bestPullDz = dzInterp;
       }
     }
-    if (eater) {
-      const value = eater.doubleFoodMs > 0 ? 2 : 1;
-      eater.score += value;
-      eater.pendingGrowth += value;
-      hudChanged = true;
-      if (!eater.isBot) {
-        playerAte.push({ x: f.x, z: f.z, kind: f.kind });
+
+    if (bestCollector) {
+      const collectorStepMs = getEffective3DStepMs(
+        bestCollector,
+        state.speedPreset ?? 'standard',
+      );
+      const collectorSpeed = 1000 / Math.max(36, collectorStepMs);
+      const pullSpeed = Math.max(MAGNET_PULL_SPEED_CELLS_PER_SEC, collectorSpeed + 8.0);
+      const pull = pullSpeed * dtSec;
+      const pullLen = Math.hypot(bestPullDx, bestPullDz);
+
+      if (bestCaptureDist <= Math.max(0.84, pull + 0.25) || pullLen <= 0.001) {
+        const mult = bestCollector.isBot
+          ? bestCollector.doubleFoodMs > 0
+            ? 2
+            : 1
+          : getFoodRewardMultiplier(abilities, bestCollector.doubleFoodMs > 0);
+        bestCollector.score += mult;
+        bestCollector.pendingGrowth += mult;
+        hudChanged = true;
+        if (!bestCollector.isBot) {
+          playerFoodCountDelta += getFoodCountIncrement(abilities);
+          playerAte.push({ x: f.x, z: f.z, kind: f.kind });
+        }
+        continue;
       }
+
+      const step = Math.min(pullLen, pull);
+      f.floatX = Math.max(
+        0,
+        Math.min(gridSize - 1, f.floatX + (bestPullDx / pullLen) * step),
+      );
+      f.floatZ = Math.max(
+        0,
+        Math.min(gridSize - 1, f.floatZ + (bestPullDz / pullLen) * step),
+      );
+      f.x = Math.max(0, Math.min(gridSize - 1, Math.round(f.floatX)));
+      f.z = Math.max(0, Math.min(gridSize - 1, Math.round(f.floatZ)));
+      f.pulledById = bestCollector.id;
     } else {
-      uncollectedFruits.push(f);
+      f.pulledById = null;
     }
+
+    remainingPullFruits.push(f);
   }
-  fruits = uncollectedFruits;
+  fruits = remainingPullFruits;
 
   // Periodic power-up spawn safely inside Open World bounds
   if (powerUpSpawnTimerMs <= 0 && powerUps.length < SNAKE_3D_MAX_POWERUPS) {
@@ -1135,13 +1195,26 @@ export function stepSnake3DState(
         continue;
       }
 
-      const protectedNow = s.shieldMs > 0;
+      const protectedNow =
+        s.shieldMs > 0 || (!s.isBot && Boolean(abilities?.infiniteShield));
+      const eternalReady =
+        !s.isBot &&
+        Boolean(abilities?.eternalShield) &&
+        (s.eternalShieldCooldownMs ?? 0) <= 0;
+
       const key = `${nextHead.x},${nextHead.y}`;
       const sameCellHeads = headCounts.get(key);
       if (sameCellHeads && sameCellHeads.length > 1 && !protectedNow) {
-        died.add(idx);
-        const other = sameCellHeads.find((o) => o !== idx);
-        if (other !== undefined) killerByVictim.set(idx, other);
+        if (eternalReady) {
+          s.eternalShieldCooldownMs = ETERNAL_SHIELD_COOLDOWN_MS;
+          s.eternalShieldFlashMs = ETERNAL_SHIELD_FLASH_MS;
+          eternalShieldTriggered = true;
+          hudChanged = true;
+        } else {
+          died.add(idx);
+          const other = sameCellHeads.find((o) => o !== idx);
+          if (other !== undefined) killerByVictim.set(idx, other);
+        }
         continue;
       }
 
@@ -1161,6 +1234,13 @@ export function stepSnake3DState(
           }
         }
         if (hit) {
+          if (eternalReady) {
+            s.eternalShieldCooldownMs = ETERNAL_SHIELD_COOLDOWN_MS;
+            s.eternalShieldFlashMs = ETERNAL_SHIELD_FLASH_MS;
+            eternalShieldTriggered = true;
+            hudChanged = true;
+            break;
+          }
           died.add(idx);
           if (otherIdx === idx) {
             selfVictims.add(idx);
@@ -1217,11 +1297,16 @@ export function stepSnake3DState(
       if (fIdx >= 0) {
         const eaten = fruits[fIdx];
         fruits.splice(fIdx, 1);
-        const gain = s.doubleFoodMs > 0 ? 2 : 1;
+        const gain = s.isBot
+          ? s.doubleFoodMs > 0
+            ? 2
+            : 1
+          : getFoodRewardMultiplier(abilities, s.doubleFoodMs > 0);
         s.score += gain;
         s.pendingGrowth += gain;
         hudChanged = true;
         if (!s.isBot) {
+          playerFoodCountDelta += getFoodCountIncrement(abilities);
           playerAte.push({ x: nextHead.x, z: nextHead.y, kind: eaten.kind });
         }
       }
@@ -1278,9 +1363,11 @@ export function stepSnake3DState(
       status: nextStatus,
     },
     playerAte,
+    playerFoodCountDelta,
     playerPickedPowerUp,
     playerKilledBot,
     playerDied,
+    eternalShieldTriggered,
     hudChanged,
   };
 }
@@ -1329,9 +1416,8 @@ export function buildSmoothSnake3DSpine(
   const rawPts: { x: number; z: number }[] = [
     { x: interp[0].gx - half + 0.5, z: interp[0].gz - half + 0.5 },
   ];
-  const needCornerCheck = t > 0.01 && t < 0.99;
   for (let i = 1; i < segments.length; i++) {
-    if (needCornerCheck) {
+    {
       const a = interp[i - 1];
       const b = interp[i];
       if (Math.abs(a.gx - b.gx) > 0.02 && Math.abs(a.gz - b.gz) > 0.02) {

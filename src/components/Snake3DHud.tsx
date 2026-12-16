@@ -2,55 +2,37 @@ import type { RefObject } from 'react';
 import {
   AlertTriangle,
   Crown,
-  Maximize2,
-  Minimize2,
-  Pause,
-  Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import {
   getSnake3DBoundaryInfo,
   type Snake3DState,
 } from '../game/snake3dEngine';
-import type { GameState } from '../game/types';
+import type { ActivePlayerAbilities, GameState } from '../game/types';
 import { CircularMinimap } from './CircularMinimap';
 
 interface Snake3DHudProps {
   gameState: GameState;
   simState: Snake3DState | null;
   minimapCanvasRef: RefObject<HTMLCanvasElement | null>;
-  isAudioMuted: boolean;
   isFullscreen: boolean;
   pauseSelectedIndex: number;
+  abilities?: ActivePlayerAbilities;
   onPauseSelectedIndex: (idx: number) => void;
-  onToggleMute: () => void;
-  onToggleFullscreen: () => void;
-  onTogglePause: () => void;
   onResume: () => void;
   onRestart: () => void;
   onBackToPlayzone: () => void;
   onHoverSound: () => void;
 }
 
-function formatClock(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
 export function Snake3DHud({
   gameState,
   simState,
   minimapCanvasRef,
-  isAudioMuted,
   isFullscreen,
   pauseSelectedIndex,
+  abilities,
   onPauseSelectedIndex,
-  onToggleMute,
-  onToggleFullscreen,
-  onTogglePause,
   onResume,
   onRestart,
   onBackToPlayzone,
@@ -88,107 +70,75 @@ export function Snake3DHud({
           }`}
           aria-label="3D Snake HUD"
         >
-          {/* Top-Left Stats Capsule + Utility Strip + Active Power-Up Bars (2D HUD Layout) */}
+          {/* Top-Left Active Power-Up & Ability Bars */}
           <div className="absolute top-3.5 left-4 sm:left-5 flex flex-col items-start gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-3.5 rounded-xl border border-white/12 bg-[#090D16]/90 px-3.5 py-2">
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-neutral-400">
-                    {player?.name || 'Player'}
-                  </div>
-                  <div className="font-mono text-lg font-bold text-white tabular-nums leading-tight">
-                    {player?.score ?? 0} pts · Len{' '}
-                    <span data-testid="snake3d-length">
-                      {player?.segments.length ?? 0}
-                    </span>
-                  </div>
-                </div>
-                <div className="h-7 w-px bg-white/12" aria-hidden="true" />
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-rose-300">
-                    Kills
-                  </div>
-                  <div
-                    data-testid="snake3d-kills"
-                    className="font-mono text-lg font-bold text-rose-200 tabular-nums leading-tight"
-                  >
-                    {simState.kills}
-                  </div>
-                </div>
-                <div className="h-7 w-px bg-white/12" aria-hidden="true" />
-                <div>
-                  <div className="font-mono text-[10px] uppercase tracking-wider text-cyan-300">
-                    Time
-                  </div>
-                  <div
-                    data-testid="snake3d-timer"
-                    className="font-mono text-lg font-bold text-cyan-200 tabular-nums leading-tight"
-                  >
-                    {formatClock(simState.elapsedMs)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pointer-events-auto flex items-center gap-1.5">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleMute();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
-                >
-                  {isAudioMuted ? (
-                    <VolumeX className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleFullscreen();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
-                >
-                  {isFullscreen ? (
-                    <Minimize2 className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Maximize2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="snake3d-pause-btn"
-                  aria-label={gameState === 'paused' ? 'Resume Game' : 'Pause Game'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onTogglePause();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/80 text-neutral-300 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
-                >
-                  <Pause className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            {/* Active Power-Up Bars directly under top-left stats (matching 2D World HUD) */}
             {player &&
               (player.magnetMs > 0 ||
                 player.shieldMs > 0 ||
                 player.speedMs > 0 ||
-                player.doubleFoodMs > 0) && (
+                player.doubleFoodMs > 0 ||
+                abilities?.infiniteMagnet ||
+                abilities?.infiniteShield ||
+                abilities?.eternalShield ||
+                abilities?.tripleFruit ||
+                abilities?.doubleBites) && (
                 <div
                   data-testid="snake3d-powerups-stack"
                   aria-label="Active Power-Ups"
                   className="flex flex-col gap-1.5"
                 >
+                  {abilities?.infiniteMagnet && (
+                    <div className="flex w-[164px] items-center justify-between rounded-lg border border-rose-400/45 bg-black/84 px-2.5 py-1.5 shadow-md">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-rose-200">
+                        ∞ Magnet
+                      </span>
+                      <span className="font-mono text-[9px] font-semibold uppercase text-sky-300">
+                        ON
+                      </span>
+                    </div>
+                  )}
+                  {abilities?.infiniteShield && (
+                    <div className="flex w-[164px] items-center justify-between rounded-lg border border-cyan-400/45 bg-black/84 px-2.5 py-1.5 shadow-md">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-cyan-200">
+                        ∞ Shield
+                      </span>
+                      <span className="font-mono text-[9px] font-semibold uppercase text-cyan-300">
+                        ON
+                      </span>
+                    </div>
+                  )}
+                  {abilities?.tripleFruit && (
+                    <div className="flex w-[164px] items-center justify-between rounded-lg border border-emerald-400/45 bg-black/84 px-2.5 py-1.5 shadow-md">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-200">
+                        Triple Fruit
+                      </span>
+                      <span className="font-mono text-[9px] font-semibold uppercase text-lime-300">
+                        3x
+                      </span>
+                    </div>
+                  )}
+                  {abilities?.doubleBites && !abilities?.tripleFruit && (
+                    <div className="flex w-[164px] items-center justify-between rounded-lg border border-lime-400/40 bg-black/84 px-2.5 py-1.5 shadow-md">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-lime-200">
+                        Double Bites
+                      </span>
+                      <span className="font-mono text-[9px] font-semibold uppercase text-lime-300">
+                        2x
+                      </span>
+                    </div>
+                  )}
+                  {abilities?.eternalShield && (
+                    <div className="flex w-[164px] items-center justify-between rounded-lg border border-amber-400/40 bg-black/84 px-2.5 py-1.5 shadow-md">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-amber-200">
+                        Eternal Shield
+                      </span>
+                      <span className="font-mono text-[9px] font-semibold uppercase text-amber-300">
+                        {(player.eternalShieldCooldownMs ?? 0) > 0
+                          ? `${Math.ceil((player.eternalShieldCooldownMs ?? 0) / 1000)}s`
+                          : 'READY'}
+                      </span>
+                    </div>
+                  )}
                   {player.magnetMs > 0 && (
                     <div className="flex w-[164px] flex-col gap-1 rounded-lg border border-rose-400/35 bg-black/84 px-2.5 py-1.5 shadow-md">
                       <div className="flex items-center gap-1.5">

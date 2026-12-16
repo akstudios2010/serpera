@@ -3,15 +3,10 @@ import {
   Crown,
   Home,
   Magnet,
-  Maximize2,
-  Minimize2,
-  Pause,
   Play,
   Shield,
   Target,
   Trophy,
-  Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import { drawArenaDeathSnapshot, drawSkinPreview } from '../game/renderer';
@@ -72,7 +67,6 @@ interface GameOverlaysProps {
   shieldBarRef?: RefObject<HTMLDivElement | null>;
   speedBarRef?: RefObject<HTMLDivElement | null>;
   ratBarRef?: RefObject<HTMLDivElement | null>;
-  isAudioMuted: boolean;
   isFullscreen: boolean;
   selectedSkinId: string;
   snake3dBackgroundId?: BackgroundThemeId;
@@ -82,14 +76,11 @@ interface GameOverlaysProps {
   gameOverSelectedIndex: number;
   onPauseSelectedIndex: (idx: number) => void;
   onGameOverSelectedIndex: (idx: number) => void;
-  onTogglePause: () => void;
   onResume: () => void;
   onRestart: () => void;
   onMainMenu: () => void;
   onBackToPlayzone?: () => void;
   onLevelSelect: () => void;
-  onToggleMute: () => void;
-  onToggleFullscreen: () => void;
   onHoverSound: () => void;
   achievementToast?: {
     id: AchievementId;
@@ -156,7 +147,6 @@ export function GameOverlays({
   shieldBarRef,
   speedBarRef,
   ratBarRef,
-  isAudioMuted,
   isFullscreen,
   selectedSkinId,
   snake3dBackgroundId,
@@ -166,14 +156,11 @@ export function GameOverlays({
   gameOverSelectedIndex,
   onPauseSelectedIndex,
   onGameOverSelectedIndex,
-  onTogglePause,
   onResume,
   onRestart,
   onMainMenu,
   onBackToPlayzone,
   onLevelSelect,
-  onToggleMute,
-  onToggleFullscreen,
   onHoverSound,
   achievementToast = null,
 }: GameOverlaysProps) {
@@ -242,94 +229,8 @@ export function GameOverlays({
           className="fixed inset-x-0 top-0 z-10 flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 pointer-events-none"
           aria-label="Game HUD"
         >
-          {/* Left: Score / Level + Utility Controls + Stacked Active Power-Up Bars */}
+          {/* Left: Level Objective, Active Abilities + Stacked Power-Up Bars */}
           <div className="flex flex-col items-start gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-baseline gap-4 rounded-lg bg-[#090D16]/90 px-3.5 py-2 border border-white/10">
-                {gameMode === 'level' && activeLevelNumber !== null && (
-                  <span
-                    data-testid="hud-level-badge"
-                    className="font-mono text-xs font-bold uppercase tracking-wider text-amber-300"
-                  >
-                    LVL {activeLevelNumber}
-                  </span>
-                )}
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-400">
-                    Score
-                  </span>
-                  <span
-                    data-testid="hud-score"
-                    className="font-mono text-xl font-bold text-white tabular-nums leading-none"
-                  >
-                    {score}
-                  </span>
-                </div>
-                {gameMode === 'single' && (
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-500">
-                      Best
-                    </span>
-                    <span
-                      data-testid="hud-best"
-                      className="font-mono text-base font-semibold text-blue-400 tabular-nums leading-none"
-                    >
-                      {highScore}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={isAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleMute();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/70 text-neutral-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-                >
-                  {isAudioMuted ? (
-                    <VolumeX className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={gameState === 'paused' ? 'Resume Game' : 'Pause Game'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onTogglePause();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/70 text-neutral-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-                >
-                  <Pause className="h-4 w-4" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleFullscreen();
-                  }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/12 bg-black/70 text-neutral-300 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-                >
-                  {isFullscreen ? (
-                    <Minimize2 className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Maximize2 className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            </div>
-
             {gameMode === 'level' && levelObjectiveHud && (
               <div
                 data-testid="hud-level-objective"

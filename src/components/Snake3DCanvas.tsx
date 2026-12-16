@@ -143,7 +143,7 @@ export function Snake3DCanvas({
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.22;
+    scene.environmentIntensity = 0.34;
     pmrem.dispose();
 
     const width = container.clientWidth || window.innerWidth;
@@ -158,7 +158,7 @@ export function Snake3DCanvas({
     camera.lookAt(0, 0.3, 0);
 
     // Balanced cool sky / dark ground hemisphere + crisp warm key directional light
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x090b12, 0.72);
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x090b12, 0.85);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
@@ -243,12 +243,12 @@ export function Snake3DCanvas({
       if (!(gl instanceof WebGL2RenderingContext)) {
         pollTimerId = window.setTimeout(() => {
           if (!disposed) rafId = window.requestAnimationFrame(next);
-        }, 80);
+        }, 16);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
-      const deadline = performance.now() + 180;
+      const deadline = performance.now() + 90;
       const poll = () => {
         if (disposed) {
           if (sync) gl.deleteSync(sync);
@@ -258,15 +258,15 @@ export function Snake3DCanvas({
           ? gl.getSyncParameter(sync, gl.SYNC_STATUS)
           : gl.SIGNALED;
         if (status === gl.UNSIGNALED && performance.now() < deadline) {
-          pollTimerId = window.setTimeout(poll, 5);
+          pollTimerId = window.setTimeout(poll, 4);
         } else {
           if (sync) gl.deleteSync(sync);
           pollTimerId = window.setTimeout(() => {
             if (!disposed) next();
-          }, 80);
+          }, 16);
         }
       };
-      pollTimerId = window.setTimeout(poll, 5);
+      pollTimerId = window.setTimeout(poll, 4);
     };
 
     const syncSceneToSim = (sim: Snake3DState, dtSec: number, timeSec: number) => {
@@ -403,6 +403,13 @@ export function Snake3DCanvas({
             gridSize,
             gridSize,
             radarActors,
+            sim.worldCollectibles?.map((c) => ({
+              id: c.id,
+              x: c.floatX,
+              y: c.floatY,
+              entityKind: c.entityKind,
+              tier: c.tier,
+            })),
           );
           mmCtx.restore();
         }
@@ -534,15 +541,11 @@ export function Snake3DCanvas({
         const desiredWorldX = gx - half + 0.5;
         const desiredWorldZ = gz - half + 0.5;
 
-        const { posAlpha, yawAlpha } = computeSnake3DCameraSmoothingAlphas(dtSec);
+        const { yawAlpha } = computeSnake3DCameraSmoothingAlphas(dtSec);
 
-        if (!simActive) {
-          smoothedHeadX = desiredWorldX;
-          smoothedHeadZ = desiredWorldZ;
-        } else {
-          smoothedHeadX += (desiredWorldX - smoothedHeadX) * posAlpha;
-          smoothedHeadZ += (desiredWorldZ - smoothedHeadZ) * posAlpha;
-        }
+        // Lock camera follow origin to interpolated snake head to eliminate rubber-band jitter
+        smoothedHeadX = desiredWorldX;
+        smoothedHeadZ = desiredWorldZ;
 
         const targetYaw =
           typeof player.headYaw === 'number' && Number.isFinite(player.headYaw)
@@ -555,7 +558,7 @@ export function Snake3DCanvas({
             Math.sin(targetYaw - camYaw),
             Math.cos(targetYaw - camYaw),
           );
-          camYaw += deltaYaw * yawAlpha;
+          camYaw += Math.abs(deltaYaw) < 0.002 ? deltaYaw : deltaYaw * yawAlpha;
         }
       }
 
