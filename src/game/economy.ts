@@ -63,6 +63,7 @@ import type {
   MysteryBoxRewardResult,
   MysteryBoxTier,
   ParticleVariationId,
+  PendingWorldReward,
   PlayerSaveDataV2,
   PremiumAbilityId,
   RewardSource,
@@ -75,6 +76,7 @@ import type {
 
 export const SAVE_V2_KEY = 'minimal_snake_save_v2';
 export const FIRST_VICTORY_BONUS_COINS = 50;
+export const OPEN_WORLD_VICTORY_COINS = 300;
 export const PLAYER_NAME_MAX_LENGTH = 18;
 
 export const DAILY_REWARD_AMOUNTS: readonly number[] = [
@@ -917,6 +919,15 @@ export function createDefaultSaveData(
       epicOpened: 0,
       premiumOpened: 0,
     },
+    chestStats: {
+      totalOpened: 0,
+      normalOpened: 0,
+      epicOpened: 0,
+      premiumOpened: 0,
+    },
+    eligibleGameplayCoins: 0,
+    worldRewardProgressCoins: 0,
+    pendingWorldRewards: [],
     firstVictoryBonusClaimed: false,
     eligibleBotWins: 0,
     consecutiveBotWins: 0,
@@ -1304,6 +1315,41 @@ export function sanitizeSaveData(
         ? Math.max(1, lastClaimedCycleDay ?? 1)
         : 0;
 
+  const rawChestStats = (obj.chestStats ?? {}) as Partial<BoxOpeningStats>;
+  const chestNormalOpened = nonNegInt(rawChestStats.normalOpened, 0);
+  const chestEpicOpened = nonNegInt(rawChestStats.epicOpened, 0);
+  const chestPremiumOpened = nonNegInt(rawChestStats.premiumOpened, 0);
+  const chestStats: BoxOpeningStats = {
+    totalOpened: Math.max(
+      nonNegInt(rawChestStats.totalOpened, 0),
+      chestNormalOpened + chestEpicOpened + chestPremiumOpened,
+    ),
+    normalOpened: chestNormalOpened,
+    epicOpened: chestEpicOpened,
+    premiumOpened: chestPremiumOpened,
+  };
+
+  const eligibleGameplayCoins = nonNegInt(obj.eligibleGameplayCoins, 0);
+  const worldRewardProgressCoins = nonNegInt(obj.worldRewardProgressCoins, 0) % 100;
+  const pendingWorldRewards: PendingWorldReward[] = Array.isArray(obj.pendingWorldRewards)
+    ? obj.pendingWorldRewards
+        .filter((item): item is PendingWorldReward => {
+          if (!item || typeof item !== 'object') return false;
+          const p = item as Partial<PendingWorldReward>;
+          const validKind = p.entityKind === 'chest' || p.entityKind === 'mystery-box';
+          const validTier = p.tier === 'normal' || p.tier === 'epic' || p.tier === 'premium';
+          return typeof p.id === 'string' && p.id.length > 0 && validKind && validTier;
+        })
+        .map((p): PendingWorldReward => ({
+          id: p.id,
+          entityKind: p.entityKind,
+          tier: p.tier,
+          source: p.source === 'random_spawn' ? 'random_spawn' : 'coin_milestone',
+          unlockedAt: typeof p.unlockedAt === 'number' && Number.isFinite(p.unlockedAt) ? p.unlockedAt : 0,
+        }))
+        .slice(0, 32)
+    : [];
+
   const sanitized: PlayerSaveDataV2 = {
     version: 2,
     playerName,
@@ -1315,6 +1361,10 @@ export function sanitizeSaveData(
     spinCoinsEarned,
     spinRewardsCollected,
     boxStats,
+    chestStats,
+    eligibleGameplayCoins,
+    worldRewardProgressCoins,
+    pendingWorldRewards,
     firstVictoryBonusClaimed: Boolean(obj.firstVictoryBonusClaimed),
     eligibleBotWins: nonNegInt(obj.eligibleBotWins, 0),
     consecutiveBotWins: nonNegInt(obj.consecutiveBotWins, 0),
@@ -1627,6 +1677,18 @@ export function claimRewardTransaction(
     authoritativeAmount = segCoins;
     txKey = `spin:${dateKey}:${save.spinWheel.totalSpins}`;
     label = `Spin the Wheel · ${seg.label}`;
+  } else if (source === 'open_world_victory') {
+    if (!rewardId || typeof rewardId !== 'string') {
+      return {
+        ok: false,
+        reason: 'Invalid Open World match ID.',
+        amountAwarded: 0,
+        save,
+      };
+    }
+    authoritativeAmount = OPEN_WORLD_VICTORY_COINS;
+    txKey = `openworld:${rewardId}`;
+    label = 'Open World Victory Bonus';
   } else {
     return {
       ok: false,
@@ -1771,6 +1833,25 @@ export function claimAchievementReward(
     rewardId: achievementId,
     expectedAmount: def.rewardCoins,
   });
+}
+
+export function awardOpenWorldVictory(
+  save: PlayerSaveDataV2,
+  matchId: string,
+  nowMs: number = Date.now(),
+): RewardClaimResult {
+  const res = claimRewardTransaction(save, {
+    source: 'open_world_victory',
+    rewardId: matchId,
+    expectedAmount: OPEN_WORLD_VICTORY_COINS,
+    nowMs,
+  });
+  if (!res.ok) return res;
+  const evaluated = evaluateAchievements(res.save, nowMs);
+  return {
+    ...res,
+    save: evaluated,
+  };
 }
 
 export interface SpinWheelAvailability {
@@ -3474,6 +3555,9 @@ export interface WalletMoneyStats {
     coinsAvailable: number;
     totalCoinsEarned: number;
     totalCoinsSpent: number;
+    eligibleGameplayCoins: number;
+    worldRewardProgressCoins: number;
+    pendingWorldRewardsCount: number;
   };
   mysteryBoxes: {
     totalOpened: number;
@@ -3487,6 +3571,7 @@ export interface WalletMoneyStats {
     normalOpened: number;
     epicOpened: number;
     premiumOpened: number;
+    pendingWorldChests: number;
   };
   dailyRewards: {
     totalCollected: number;
@@ -3534,6 +3619,18 @@ export function getWalletMoneyStats(
   );
   const unopenedPending = boxes.filter((b) => !b.opened).length;
 
+  const chestNormalOpened = Math.max(0, save.chestStats?.normalOpened ?? 0);
+  const chestEpicOpened = Math.max(0, save.chestStats?.epicOpened ?? 0);
+  const chestPremiumOpened = Math.max(0, save.chestStats?.premiumOpened ?? 0);
+  const chestTotalOpened = Math.max(
+    save.chestStats?.totalOpened ?? 0,
+    chestNormalOpened + chestEpicOpened + chestPremiumOpened,
+  );
+  const pendingWorldRewards = save.pendingWorldRewards ?? [];
+  const pendingWorldChests = pendingWorldRewards.filter(
+    (r) => r.entityKind === 'chest',
+  ).length;
+
   const dailyFromTx = (save.rewardTransactions ?? [])
     .filter((tx) => tx.source === 'daily_login')
     .reduce((sum, tx) => sum + Math.max(0, Math.floor(tx.amount ?? 0)), 0);
@@ -3570,6 +3667,12 @@ export function getWalletMoneyStats(
       coinsAvailable: Math.max(0, Math.floor(save.walletBalance ?? 0)),
       totalCoinsEarned: Math.max(0, Math.floor(save.totalCoinsEarned ?? 0)),
       totalCoinsSpent,
+      eligibleGameplayCoins: Math.max(0, Math.floor(save.eligibleGameplayCoins ?? 0)),
+      worldRewardProgressCoins: Math.max(
+        0,
+        Math.floor(save.worldRewardProgressCoins ?? 0) % 100,
+      ),
+      pendingWorldRewardsCount: pendingWorldRewards.length,
     },
     mysteryBoxes: {
       totalOpened,
@@ -3579,10 +3682,11 @@ export function getWalletMoneyStats(
       unopenedPending,
     },
     chests: {
-      totalOpened,
-      normalOpened,
-      epicOpened,
-      premiumOpened,
+      totalOpened: chestTotalOpened,
+      normalOpened: chestNormalOpened,
+      epicOpened: chestEpicOpened,
+      premiumOpened: chestPremiumOpened,
+      pendingWorldChests,
     },
     dailyRewards: {
       totalCollected: totalClaims,

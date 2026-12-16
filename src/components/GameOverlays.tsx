@@ -19,10 +19,12 @@ import { getSkinById, type SnakeSkin } from '../game/skins';
 import type {
   AchievementId,
   ArenaSnapshot,
+  BackgroundThemeId,
   GameMode,
   GameState,
   RunSummary,
 } from '../game/types';
+import { Snake3DDeathPreview } from './Snake3DDeathPreview';
 
 export interface BotHudScore {
   id: string;
@@ -73,6 +75,7 @@ interface GameOverlaysProps {
   isAudioMuted: boolean;
   isFullscreen: boolean;
   selectedSkinId: string;
+  snake3dBackgroundId?: BackgroundThemeId;
   gameOverAnimationEnabled?: boolean;
   runSummary: RunSummary | null;
   pauseSelectedIndex: number;
@@ -83,6 +86,7 @@ interface GameOverlaysProps {
   onResume: () => void;
   onRestart: () => void;
   onMainMenu: () => void;
+  onBackToPlayzone?: () => void;
   onLevelSelect: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
@@ -94,7 +98,7 @@ interface GameOverlaysProps {
   } | null;
 }
 
-function ResultPreviewCanvas({
+export function ResultPreviewCanvas({
   skin,
   dead,
   snapshot,
@@ -155,6 +159,7 @@ export function GameOverlays({
   isAudioMuted,
   isFullscreen,
   selectedSkinId,
+  snake3dBackgroundId,
   gameOverAnimationEnabled = true,
   runSummary,
   pauseSelectedIndex,
@@ -165,14 +170,25 @@ export function GameOverlays({
   onResume,
   onRestart,
   onMainMenu,
+  onBackToPlayzone,
   onLevelSelect,
   onToggleMute,
   onToggleFullscreen,
   onHoverSound,
   achievementToast = null,
 }: GameOverlaysProps) {
+  const isCustomPlayzoneMode =
+    gameMode === 'limited' || gameMode === 'openworld' || gameMode === '3d';
   const showHud =
-    gameState === 'playing' || gameState === 'paused' || gameState === 'dying';
+    !isCustomPlayzoneMode &&
+    (gameState === 'playing' || gameState === 'paused' || gameState === 'dying');
+  const showPauseOverlay = gameState === 'paused' && gameMode !== '3d';
+  const suppressStandardGameOver =
+    (gameMode === 'limited' &&
+      (runSummary?.outcome === 'won' || Boolean(runSummary?.timeoutLost))) ||
+    (gameMode === 'openworld' && runSummary?.outcome === 'won');
+  const showGameOverOverlay =
+    gameState === 'gameover' && !suppressStandardGameOver;
   const hasAnyPowerUpHud =
     activePowerUpHud.magnet ||
     activePowerUpHud.shield ||
@@ -615,7 +631,7 @@ export function GameOverlays({
       )}
 
       {/* Pause Overlay */}
-      {gameState === 'paused' && (
+      {showPauseOverlay && (
         <div
           className="fixed inset-0 z-20 flex items-center justify-center bg-black/75 px-6"
           role="dialog"
@@ -653,8 +669,18 @@ export function GameOverlays({
                   primary: false,
                 },
                 {
-                  label: gameMode === 'level' ? 'Level Select' : 'Main Menu',
-                  action: gameMode === 'level' ? onLevelSelect : onMainMenu,
+                  label:
+                    gameMode === 'level'
+                      ? 'Level Select'
+                      : gameMode === 'limited' || gameMode === 'openworld'
+                        ? 'Back to Playzone'
+                        : 'Main Menu',
+                  action:
+                    gameMode === 'level'
+                      ? onLevelSelect
+                      : gameMode === 'limited' || gameMode === 'openworld'
+                        ? (onBackToPlayzone ?? onMainMenu)
+                        : onMainMenu,
                   primary: false,
                 },
               ].map((btn, idx) => {
@@ -669,7 +695,10 @@ export function GameOverlays({
                         onPauseSelectedIndex(idx);
                       }
                     }}
-                    onClick={btn.action}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      btn.action();
+                    }}
                     className={`flex h-11 w-full items-center justify-center rounded-lg px-4 text-sm font-semibold uppercase tracking-[0.12em] transition-colors duration-150 cursor-pointer whitespace-nowrap ${
                       btn.primary
                         ? selected
@@ -690,7 +719,7 @@ export function GameOverlays({
       )}
 
       {/* Cinematic Floating Game Over / Victory Card */}
-      {gameState === 'gameover' && (
+      {showGameOverOverlay && (
         <div
           className={`${gameOverAnimationEnabled ? 'animate-gameover-backdrop ' : ''}fixed inset-0 z-20 flex items-center justify-center bg-black/74 px-4 py-5`}
           role="dialog"
@@ -701,13 +730,22 @@ export function GameOverlays({
             data-testid="gameover-card"
             className={`${gameOverAnimationEnabled ? 'animate-result-card ' : '-rotate-[1.1deg] '}flex w-full max-w-[432px] max-h-[92dvh] flex-col overflow-y-auto rounded-2xl border-2 border-[#2A303D] bg-[#14171E] p-3.5 sm:p-4 shadow-[0_28px_72px_rgba(0,0,0,0.92)]`}
           >
-            {/* Top Mini-Arena Preview Window */}
+            {/* Top Mini-Arena Preview Window (Full 3D Showcase for 3D Snake Mode) */}
             <div className="relative overflow-hidden rounded-xl border-2 border-blue-500/85 bg-[#05070B]">
-              <ResultPreviewCanvas
-                skin={summarySkin}
-                dead={!isVictory}
-                snapshot={runSummary?.arenaSnapshot}
-              />
+              {runSummary?.mode === '3d' ? (
+                <Snake3DDeathPreview
+                  skin={summarySkin}
+                  snapshot={runSummary.arenaSnapshot}
+                  backgroundId={snake3dBackgroundId}
+                  deathReason={runSummary.deathReason}
+                />
+              ) : (
+                <ResultPreviewCanvas
+                  skin={summarySkin}
+                  dead={!isVictory}
+                  snapshot={runSummary?.arenaSnapshot}
+                />
+              )}
               <div className="absolute bottom-2 left-2.5 flex items-center gap-1.5 rounded-md bg-black/80 px-2 py-0.5 border border-white/12">
                 <span
                   className="h-2 w-2 rounded-full"
@@ -736,6 +774,36 @@ export function GameOverlays({
                 <p className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-neutral-600">
                   {isVictory ? 'All Rivals Eliminated' : 'You Were Eliminated'}
                 </p>
+              ) : runSummary?.mode === 'limited' ? (
+                <p className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-neutral-600">
+                  Food {runSummary.foodCollected ?? 0}/{runSummary.foodGoal ?? 0} · Collision
+                </p>
+              ) : runSummary?.mode === 'openworld' ? (
+                <p
+                  data-testid="gameover-collision-detail"
+                  className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-neutral-600"
+                >
+                  {runSummary.deathReason === 'boundary'
+                    ? `Hit Red Boundary · ${runSummary.botsEliminated ?? 0} Bots Defeated`
+                    : runSummary.deathReason === 'self'
+                      ? `Self Collision · ${runSummary.botsEliminated ?? 0} Bots Defeated`
+                      : runSummary.killerName
+                        ? `Eliminated by ${runSummary.killerName} · ${runSummary.botsEliminated ?? 0} Bots Defeated`
+                        : `Collision in Open World · ${runSummary.botsEliminated ?? 0} Bots Defeated`}
+                </p>
+              ) : runSummary?.mode === '3d' ? (
+                <p
+                  data-testid="gameover-collision-detail"
+                  className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-neutral-600"
+                >
+                  {runSummary.deathReason === 'boundary'
+                    ? `Hit Red Boundary · ${runSummary.kills ?? 0} Kills`
+                    : runSummary.deathReason === 'self'
+                      ? `Self Collision · ${runSummary.kills ?? 0} Kills`
+                      : runSummary.killerName
+                        ? `Eliminated by ${runSummary.killerName} · ${runSummary.kills ?? 0} Kills`
+                        : `Collision in 3D World · ${runSummary.kills ?? 0} Kills`}
+                </p>
               ) : runSummary?.isNewRecord ? (
                 <p className="mt-1 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-blue-600">
                   New High Score
@@ -743,9 +811,12 @@ export function GameOverlays({
               ) : null}
             </div>
 
-            {/* Bot Match Standings (compact) */}
-            {(runSummary?.mode === 'bots' || runSummary?.mode === 'level') && (
-              <div className="mt-3 max-h-[168px] overflow-y-auto divide-y divide-white/10 rounded-xl border border-white/10 bg-black/40 px-3">
+            {/* Arena Standings (compact) */}
+            {(runSummary?.mode === 'bots' ||
+              runSummary?.mode === 'level' ||
+              (runSummary?.mode === '3d' &&
+                (runSummary.standings?.length ?? 0) > 1)) && (
+              <div className="mt-3 max-h-[212px] overflow-y-auto divide-y divide-white/10 rounded-xl border border-white/10 bg-black/40 px-3">
                 {(runSummary.standings ?? []).map((entry) => {
                   const sSkin = getSkinById(entry.skinId);
                   return (
@@ -796,6 +867,22 @@ export function GameOverlays({
                     {runSummary?.score ?? score}
                   </span>
                 </div>
+                {(runSummary?.mode === 'openworld' || runSummary?.mode === '3d') && (
+                  <>
+                    <div className="h-7 w-px bg-white/12" aria-hidden="true" />
+                    <div className="flex flex-col">
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-400">
+                        Length
+                      </span>
+                      <span
+                        data-testid="gameover-length"
+                        className="font-mono text-xl font-extrabold text-cyan-300 tabular-nums leading-tight"
+                      >
+                        {runSummary.length}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="h-7 w-px bg-white/12" aria-hidden="true" />
                 <div className="flex flex-col">
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-400">
@@ -821,7 +908,10 @@ export function GameOverlays({
                       onGameOverSelectedIndex(0);
                     }
                   }}
-                  onClick={onRestart}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onRestart();
+                  }}
                   className={`flex h-10 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-bold uppercase tracking-[0.1em] transition-all duration-150 hover:translate-y-[-1px] active:translate-y-0 cursor-pointer whitespace-nowrap ${
                     gameOverSelectedIndex === 0
                       ? 'bg-blue-500 text-white border border-blue-300 ring-2 ring-blue-400/80'
@@ -840,7 +930,20 @@ export function GameOverlays({
                       onGameOverSelectedIndex(1);
                     }
                   }}
-                  onClick={isLevelGameOver ? onLevelSelect : onMainMenu}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    if (isLevelGameOver) {
+                      onLevelSelect();
+                    } else if (
+                      gameMode === 'limited' ||
+                      gameMode === 'openworld' ||
+                      gameMode === '3d'
+                    ) {
+                      (onBackToPlayzone ?? onMainMenu)();
+                    } else {
+                      onMainMenu();
+                    }
+                  }}
                   className={`flex h-10 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-bold uppercase tracking-[0.1em] transition-all duration-150 hover:translate-y-[-1px] active:translate-y-0 cursor-pointer whitespace-nowrap ${
                     gameOverSelectedIndex === 1
                       ? 'bg-white/18 text-white border border-blue-400 ring-2 ring-blue-400/80'
@@ -848,7 +951,15 @@ export function GameOverlays({
                   }`}
                 >
                   <Home className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{isLevelGameOver ? 'Level Select' : 'Main Menu'}</span>
+                  <span>
+                    {isLevelGameOver
+                      ? 'Level Select'
+                      : gameMode === 'limited' ||
+                          gameMode === 'openworld' ||
+                          gameMode === '3d'
+                        ? 'Playzone'
+                        : 'Main Menu'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -856,7 +967,11 @@ export function GameOverlays({
             <p className="mt-2.5 text-center font-mono text-[10px] tracking-[0.1em] text-neutral-500 uppercase">
               {isLevelGameOver
                 ? 'Press Enter to Retry · Esc Level Select'
-                : 'Press Enter to Play Again · Esc Main Menu'}
+                : gameMode === 'limited' ||
+                    gameMode === 'openworld' ||
+                    gameMode === '3d'
+                  ? 'Press Enter to Play Again · Esc Playzone'
+                  : 'Press Enter to Play Again · Esc Main Menu'}
             </p>
           </div>
         </div>

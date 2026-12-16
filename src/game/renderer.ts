@@ -27,6 +27,7 @@ import type {
   PlayableSnakeState,
   PowerUpKind,
   VisualEffectsSettings,
+  WorldCollectibleItem,
 } from './types';
 
 interface Vec2 {
@@ -360,7 +361,7 @@ function sampleChainPoints(
 /**
  * Draws a sleek, hardware-friendly smooth snake body (used for menu background snakes)
  */
-function drawFastTaperedBody(
+export function drawFastTaperedBody(
   ctx: CanvasRenderingContext2D,
   chains: readonly Vec2[][],
   bodyWidth: number,
@@ -2370,7 +2371,7 @@ export function drawSparkParticles(
  * Draws one of 20 distinct natural fruit/food illustrations on the arena canvas,
  * always crisp against any background theme and independent of snake skin.
  */
-function drawNaturalFoodItem(
+export function drawNaturalFoodItem(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -2895,7 +2896,7 @@ function drawMagneticPullTether(
   ctx.restore();
 }
 
-function drawPowerUpProp(
+export function drawPowerUpProp(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -3034,7 +3035,126 @@ function drawPowerUpProp(
   ctx.restore();
 }
 
-function drawWildRatSprite(
+export function drawWorldCollectibleProp(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  item: WorldCollectibleItem,
+  cellSize: number,
+  timeSec: number,
+): void {
+  const bobY = Math.sin(timeSec * 3.4 + item.x + item.y) * cellSize * 0.08;
+  const pulse = 1 + Math.sin(timeSec * 4.4) * 0.06;
+  const r = cellSize * 0.44 * pulse;
+  const fadeAlpha =
+    item.ttlMs < 3_500 ? 0.45 + 0.55 * Math.abs(Math.sin(timeSec * 12)) : 1;
+
+  const isChest = item.entityKind === 'chest';
+  const trim =
+    item.tier === 'premium'
+      ? '#FEF08A'
+      : item.tier === 'epic'
+        ? isChest
+          ? '#38BDF8'
+          : '#C084FC'
+        : isChest
+          ? '#F59E0B'
+          : '#38BDF8';
+  const primary = isChest
+    ? item.tier === 'premium'
+      ? '#B45309'
+      : item.tier === 'epic'
+        ? '#5B21B6'
+        : '#92400E'
+    : item.tier === 'premium'
+      ? '#1D4ED8'
+      : item.tier === 'epic'
+        ? '#6D28D9'
+        : '#1E293B';
+  const auraColor =
+    item.tier === 'premium'
+      ? 'rgba(250, 204, 21, 0.26)'
+      : item.tier === 'epic'
+        ? 'rgba(168, 85, 247, 0.26)'
+        : 'rgba(56, 189, 248, 0.22)';
+
+  ctx.save();
+  ctx.translate(cx, cy + bobY);
+  ctx.globalAlpha = fadeAlpha;
+
+  // Pulsing outer glow
+  ctx.fillStyle = auraColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (isChest) {
+    // Warm circular halo ring (distinct from Mystery Box diamond)
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.08, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Ornate arched Treasure Chest body & domed lid
+    const w = r * 1.62;
+    const h = r * 1.24;
+    ctx.fillStyle = primary;
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.48, -h * 0.08, w * 0.96, h * 0.58, r * 0.14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.52, -h * 0.06);
+    ctx.quadraticCurveTo(0, -h * 0.72, w * 0.52, -h * 0.06);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Vertical gold straps & central keyhole clasp
+    ctx.fillStyle = trim;
+    ctx.fillRect(-w * 0.28, -h * 0.36, w * 0.11, h * 0.86);
+    ctx.fillRect(w * 0.17, -h * 0.36, w * 0.11, h * 0.86);
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = trim;
+    ctx.fillRect(-r * 0.2, -h * 0.16, r * 0.4, r * 0.42);
+    ctx.strokeRect(-r * 0.2, -h * 0.16, r * 0.4, r * 0.42);
+  } else {
+    // Rotated diamond backing + glowing '?' Mystery Cube
+    ctx.save();
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = 'rgba(8, 14, 30, 0.92)';
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-r * 0.9, -r * 0.9, r * 1.8, r * 1.8, r * 0.24);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    const s = r * 1.28;
+    ctx.fillStyle = primary;
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-s * 0.5, -s * 0.5, s, s, r * 0.22);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `900 ${Math.max(10, Math.round(r * 1.05))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', 0, 1);
+  }
+
+  ctx.restore();
+}
+
+export function drawWildRatSprite(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -3201,7 +3321,7 @@ function drawHeadOutlineShape(
   ctx.restore();
 }
 
-function drawEnergyShieldAura(
+export function drawEnergyShieldAura(
   ctx: CanvasRenderingContext2D,
   chains: readonly Vec2[][],
   head: Vec2 | undefined,
@@ -3246,7 +3366,7 @@ function drawEnergyShieldAura(
   ctx.restore();
 }
 
-function drawEternalShieldAura(
+export function drawEternalShieldAura(
   ctx: CanvasRenderingContext2D,
   chains: readonly Vec2[][],
   head: Vec2 | undefined,
@@ -3298,7 +3418,7 @@ function drawEternalShieldAura(
   ctx.restore();
 }
 
-function drawInfiniteShieldAura(
+export function drawInfiniteShieldAura(
   ctx: CanvasRenderingContext2D,
   chains: readonly Vec2[][],
   head: Vec2 | undefined,
@@ -3343,7 +3463,7 @@ function drawInfiniteShieldAura(
 /**
  * Clean, distinct pure-white glowing outline/border around the snake for Wild Rat protection.
  */
-function drawWhiteProtectionGlow(
+export function drawWhiteProtectionGlow(
   ctx: CanvasRenderingContext2D,
   chains: readonly Vec2[][],
   head: Vec2 | undefined,
@@ -3382,7 +3502,7 @@ function drawWhiteProtectionGlow(
   ctx.restore();
 }
 
-function drawMagnetHeadWaves(
+export function drawMagnetHeadWaves(
   ctx: CanvasRenderingContext2D,
   head: Vec2,
   headAngle: number,
@@ -3407,7 +3527,7 @@ function drawMagnetHeadWaves(
   ctx.restore();
 }
 
-function drawSpeedBoostStreaks(
+export function drawSpeedBoostStreaks(
   ctx: CanvasRenderingContext2D,
   head: Vec2,
   headAngle: number,
@@ -3510,6 +3630,25 @@ export function drawPlayableGame(
       timeSec,
       prop.ttlMs,
     );
+  }
+
+  // 2b. Draw World Chests & Mystery Boxes + optional Magnet tether
+  for (const wc of state.worldCollectibles ?? []) {
+    const wcx = offsetX + (wc.floatX + 0.5) * cellSize;
+    const wcy = offsetY + (wc.floatY + 0.5) * cellSize;
+    if (wc.pulledByMagnet && localPoints[0]) {
+      drawMagneticPullTether(
+        ctx,
+        offsetX + localPoints[0].x,
+        offsetY + localPoints[0].y,
+        wcx,
+        wcy,
+        boardW,
+        boardH,
+        timeSec,
+      );
+    }
+    drawWorldCollectibleProp(ctx, wcx, wcy, wc, cellSize, timeSec);
   }
 
   // 3. Draw Generalized Natural Foods + optional Magnetic Pull tethers
@@ -3901,6 +4040,26 @@ export function drawBotMatch(
       timeSec,
       prop.ttlMs,
     );
+  }
+
+  // 1b. Draw World Chests & Mystery Boxes
+  const playerHeadPt = headCanvasById.get('player');
+  for (const wc of match.worldCollectibles ?? []) {
+    const wcx = offsetX + (wc.floatX + 0.5) * cellSize;
+    const wcy = offsetY + (wc.floatY + 0.5) * cellSize;
+    if (wc.pulledByMagnet && playerHeadPt) {
+      drawMagneticPullTether(
+        ctx,
+        playerHeadPt.x,
+        playerHeadPt.y,
+        wcx,
+        wcy,
+        boardW,
+        boardH,
+        timeSec,
+      );
+    }
+    drawWorldCollectibleProp(ctx, wcx, wcy, wc, cellSize, timeSec);
   }
 
   // 2. Draw all shared Generalized Natural Foods + Magnetic pull tethers

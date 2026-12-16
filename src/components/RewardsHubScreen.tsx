@@ -38,6 +38,7 @@ import {
   type SpinWheelAwardResult,
 } from '../game/economy';
 import type { AchievementId, MysteryBoxItem, PlayerSaveDataV2 } from '../game/types';
+import { WorldCollectibleLogo } from './ChestLogos';
 import { CoinBadge, SnakeCoinIcon } from './CoinBadge';
 
 export type RewardsSubView = 'hub' | 'daily' | 'achievements' | 'spin' | 'mystery';
@@ -225,38 +226,42 @@ export function RewardsHubScreen({
 
   const handleOpenBox = (box: MysteryBoxItem) => {
     if (box.opened || openingBoxId || boxTimerRef.current !== null) return;
-    setOpeningBoxId(box.id);
     setOpenedChestToast(null);
-    boxTimerRef.current = window.setTimeout(() => {
-      boxTimerRef.current = null;
-      const res = onOpenMysteryBox(box.id);
-      setOpeningBoxId(null);
-      if (res.ok && res.reward) {
-        setOpenedChestToast(
-          `${box.tier.toUpperCase()} Mystery Box (Level ${box.milestoneLevel}): Won ${res.reward.label}!`,
-        );
-        const remainingCount = (saveData.mysteryBoxes ?? []).filter(
-          (b) => !b.opened && b.id !== box.id,
-        ).length;
-        if (focusRow > remainingCount) {
-          onFocusRowChange(remainingCount);
-        }
+    const res = onOpenMysteryBox(box.id);
+    if (res.ok && res.reward) {
+      setOpenedChestToast(
+        `${box.tier.toUpperCase()} Mystery Box: Won ${res.reward.label}!`,
+      );
+      const remainingCount = (saveData.mysteryBoxes ?? []).filter(
+        (b) => !b.opened && b.id !== box.id,
+      ).length;
+      if (focusRow > remainingCount) {
+        onFocusRowChange(remainingCount);
       }
-    }, 540);
+    }
   };
+
+  const spinTriggerRef = useRef(handleStartSpin);
+  spinTriggerRef.current = handleStartSpin;
+  const openBoxRef = useRef(handleOpenBox);
+  openBoxRef.current = handleOpenBox;
+  const subViewRef = useRef(subView);
+  subViewRef.current = subView;
+  const mysteryBoxesRef = useRef(saveData.mysteryBoxes);
+  mysteryBoxesRef.current = saveData.mysteryBoxes;
 
   // Expose keyboard trigger hooks for Spin & Mystery Box when Enter pressed from App.tsx
   useEffect(() => {
     const onExternalSpinTrigger = () => {
-      handleStartSpin();
+      spinTriggerRef.current();
     };
     const onExternalBoxTrigger = (ev: Event) => {
-      if (subView !== 'mystery') return;
+      if (subViewRef.current !== 'mystery') return;
       const detail = (ev as CustomEvent<{ boxId?: string }>).detail;
-      const boxes = saveData.mysteryBoxes ?? [];
+      const boxes = mysteryBoxesRef.current ?? [];
       const targetBox = boxes.find((b) => b.id === detail?.boxId && !b.opened);
       if (targetBox) {
-        handleOpenBox(targetBox);
+        openBoxRef.current(targetBox);
       }
     };
     window.addEventListener('snake-trigger-spin-wheel', onExternalSpinTrigger);
@@ -265,7 +270,7 @@ export function RewardsHubScreen({
       window.removeEventListener('snake-trigger-spin-wheel', onExternalSpinTrigger);
       window.removeEventListener('snake-trigger-open-mystery-box', onExternalBoxTrigger);
     };
-  });
+  }, []);
 
   // 1. MAIN REWARDS HUB VIEW: 4 compact icon-based stations
   if (subView === 'hub') {
@@ -310,8 +315,8 @@ export function RewardsHubScreen({
         label: 'Mystery Box',
         subtitle:
           overview.unopenedMysteryBoxesCount > 0
-            ? `${overview.unopenedMysteryBoxesCount} unopened chest${overview.unopenedMysteryBoxesCount === 1 ? '' : 's'} ready`
-            : `${(saveData.mysteryBoxes ?? []).length} Milestone Chests Collected`,
+            ? `${overview.unopenedMysteryBoxesCount} unopened box${overview.unopenedMysteryBoxesCount === 1 ? '' : 'es'} ready`
+            : `${(saveData.mysteryBoxes ?? []).length} Mystery Boxes Collected`,
         badge:
           overview.unopenedMysteryBoxesCount > 0
             ? `${overview.unopenedMysteryBoxesCount}`
@@ -857,7 +862,7 @@ export function RewardsHubScreen({
                   Mystery Boxes
                 </h2>
                 <p className="mt-1 text-xs text-neutral-400">
-                  Earned every 10 campaign levels · Normal, Epic &amp; Premium chests
+                  Rare world drops · Normal, Epic &amp; Premium mystery boxes
                 </p>
               </div>
             </div>
@@ -887,14 +892,14 @@ export function RewardsHubScreen({
           >
             <section>
               <h3 className="mb-2.5 font-mono text-xs font-bold uppercase tracking-[0.14em] text-amber-300">
-                Unopened Chests ({unopened.length})
+                Unopened Mystery Boxes ({unopened.length})
               </h3>
               {unopened.length === 0 ? (
                 <div
                   data-testid="mystery-empty-unopened"
                   className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-5 text-center text-xs text-neutral-400"
                 >
-                  No unopened chests right now. Clear milestone levels (10, 20, ..., 100) to unlock new Mystery Boxes!
+                  No unopened mystery boxes right now. Collect rare Mystery Boxes spawned at food milestones (200+ foods) during gameplay!
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -914,19 +919,19 @@ export function RewardsHubScreen({
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-amber-300/50 bg-black/45 text-amber-300 ${
-                              isOpening ? 'animate-bounce' : ''
-                            }`}
-                          >
-                            <Gift className="h-6 w-6" aria-hidden="true" />
+                          <div className="shrink-0">
+                            <WorldCollectibleLogo
+                              kind="mystery-box"
+                              tier={box.tier}
+                              size={46}
+                            />
                           </div>
                           <div className="min-w-0">
                             <div className="text-sm font-black uppercase text-white truncate">
                               {box.tier} Mystery Box
                             </div>
                             <div className="mt-0.5 font-mono text-[11px] text-neutral-300">
-                              Level {box.milestoneLevel} Milestone
+                              Mystery Box Reward
                             </div>
                           </div>
                         </div>
@@ -935,10 +940,13 @@ export function RewardsHubScreen({
                           type="button"
                           data-testid={`mystery-open-btn-${box.id}`}
                           disabled={Boolean(openingBoxId)}
-                          onClick={() => handleOpenBox(box)}
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            handleOpenBox(box);
+                          }}
                           className="shrink-0 rounded-lg border border-amber-300 bg-gradient-to-r from-amber-500 to-yellow-400 px-3 py-2 font-mono text-xs font-black uppercase tracking-wider text-black hover:from-amber-400 hover:to-yellow-300 cursor-pointer disabled:opacity-50"
                         >
-                          {isOpening ? 'Opening...' : 'Open Chest'}
+                          {isOpening ? 'Opening...' : 'Open Box'}
                         </button>
                       </div>
                     );
@@ -961,7 +969,7 @@ export function RewardsHubScreen({
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-bold uppercase text-neutral-200 truncate">
-                          {box.tier} Box · Level {box.milestoneLevel}
+                          {box.tier} Mystery Box
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] text-emerald-300 truncate">
                           {box.reward?.label ?? 'Claimed'}

@@ -27,6 +27,10 @@ import {
   validatePlayerName,
 } from './economy';
 import {
+  applyGameplayCoinsProgress,
+  collectAndOpenWorldReward,
+} from './worldChests';
+import {
   calculateDynamicLevelReward,
   evaluateLevelObjectiveProgress,
   getCampaignColorTier,
@@ -1409,8 +1413,39 @@ test('getWalletMoneyStats tracks Currency, Mystery Box/Chest tiers, Daily streak
   assert.equal(finalStats.mysteryBoxes.epicOpened, 1);
   assert.equal(finalStats.mysteryBoxes.premiumOpened, 0);
   assert.equal(finalStats.mysteryBoxes.unopenedPending, 1);
-  assert.equal(finalStats.chests.totalOpened, 2);
+  // Chest statistics are tracked strictly separately from Mystery Boxes
+  assert.equal(finalStats.chests.totalOpened, 0);
   assert.equal(finalStats.spinRewards.totalSpinsCompleted, 2);
+
+  // Opening a world chest increments Chest statistics without affecting Mystery Box counts,
+  // and 100-coin milestone progress tracks only eligible gameplay coins (isolated from walletBalance).
+  const progRes = applyGameplayCoinsProgress(save, 135, () => 0.1, 6000);
+  assert.equal(progRes.save.worldRewardProgressCoins, 35);
+  assert.equal(progRes.newlyUnlockedRewards.length, 1);
+  const chestPickupRes = collectAndOpenWorldReward(
+    progRes.save,
+    {
+      id: 'wchest-test-1',
+      entityKind: 'chest',
+      tier: 'epic',
+      x: 5,
+      y: 5,
+      floatX: 5,
+      floatY: 5,
+      pulledByMagnet: false,
+      ttlMs: 10000,
+      source: 'coin_milestone',
+      queueRewardId: progRes.newlyUnlockedRewards[0].id,
+    },
+    () => 0.9,
+    7000,
+  );
+  assert.equal(chestPickupRes.ok, true);
+  const afterChestStats = getWalletMoneyStats(chestPickupRes.save, '2026-12-05');
+  assert.equal(afterChestStats.chests.totalOpened, 1);
+  assert.equal(afterChestStats.chests.epicOpened, 1);
+  assert.equal(afterChestStats.mysteryBoxes.totalOpened, 2);
+  assert.equal(afterChestStats.currency.worldRewardProgressCoins, 35);
   assert.equal(finalStats.spinRewards.totalRewardsCollected, 2);
   assert.equal(finalStats.spinRewards.totalCoinsEarned, 200);
 

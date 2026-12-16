@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CinematicRewardModal,
+  type RewardRevealPayload,
+} from './components/CinematicRewardModal';
+import {
   GameOverlays,
   type AbilityHudInfo,
   type BotHudScore,
   type LevelObjectiveHudInfo,
   type PowerUpHudFlags,
 } from './components/GameOverlays';
+import { LimitedTimeHud } from './components/LimitedTimeHud';
 import {
   MAIN_MENU_OPTIONS,
   MenuScreens,
@@ -14,13 +19,26 @@ import {
   type MultiplayerOption,
   type RoomActionHandle,
 } from './components/MenuScreens';
+import {
+  OpenWorldHud,
+  type OpenWorldLeaderboardEntry,
+} from './components/OpenWorldHud';
 import { NamePromptModal } from './components/PlayerProfileScreen';
+import {
+  PLAYZONE_CARDS,
+  type PlayzoneOptionId,
+} from './components/PlayzoneScreen';
 import type { RewardsSubView } from './components/RewardsHubScreen';
 import {
   SHOP_HUB_SECTIONS,
   SHOP_SKIN_CATEGORIES,
   type ShopFeedbackMessage,
 } from './components/ShopScreen';
+import {
+  detectSoftwareWebGL,
+  Snake3DCanvas,
+} from './components/Snake3DCanvas';
+import { Snake3DHud } from './components/Snake3DHud';
 import { soundManager } from './game/audio';
 import { BACKGROUND_THEMES } from './game/backgrounds';
 import {
@@ -50,11 +68,13 @@ import {
 import {
   ACHIEVEMENTS_CATALOG,
   applyLiveMatchProgress,
+  awardOpenWorldVictory,
   claimAchievementReward,
   claimDailyReward,
   equipOwnedCosmetic,
   isCosmeticOwned,
   loadSaveData,
+  OPEN_WORLD_VICTORY_COINS,
   openMysteryBox,
   performSpinWheelReward,
   persistSaveData,
@@ -83,7 +103,39 @@ import {
   stepHorizontalCampaignIndex,
   TOTAL_LEVELS,
 } from './game/levels';
+import {
+  createLimitedTimeMatch,
+  enqueueLimitedTimeDirection,
+  stepLimitedTimeMatch,
+  type LimitedTimeState,
+} from './game/limitedTimeEngine';
+import {
+  buildOwnedEffectOptions,
+  getModeSetupRowLayout,
+  LIMITED_FOOD_GOAL_PRESETS,
+  LIMITED_TIME_PRESETS,
+  OPEN_WORLD_BOT_PRESETS,
+  SNAKE_3D_BOT_PRESETS,
+  SNAKE_3D_SPEED_PRESETS,
+  stepPresetValue,
+  stepWrappedRow,
+} from './game/modeSetupNav';
 import { MUSIC_TRACKS } from './game/musicTracks';
+import {
+  createOpenWorldMatch,
+  enqueueOpenWorldPlayerDirection,
+  getNextOpenWorldRatMilestone,
+  getOpenWorldBoundaryDistance,
+  OPEN_WORLD_COLS,
+  OPEN_WORLD_ROWS,
+  stepOpenWorldMatch,
+  type OpenWorldBoundaryDistanceInfo,
+  type OpenWorldState,
+} from './game/openWorldEngine';
+import {
+  drawOpenWorldArena,
+  type OpenWorldCamera,
+} from './game/openWorldRenderer';
 import {
   clearParticlePool,
   createParticlePool,
@@ -100,6 +152,10 @@ import {
   NATURAL_FOOD_HIGHLIGHT,
   type SnakeEffectTimers,
 } from './game/powerups';
+import {
+  drawCircularRadarMinimap,
+  type RadarMinimapActor,
+} from './game/radarMinimap';
 import {
   ANIMATED_BACKGROUND_IDS,
   drawBackgroundSnakes,
@@ -128,6 +184,14 @@ import {
   type SkinCategoryId,
 } from './game/shopCatalog';
 import { getSkinById } from './game/skins';
+import {
+  createInitialSnake3DState,
+  enqueueSnake3DRelativeCommand,
+  SNAKE_3D_GRID_SIZE,
+  stepSnake3DState,
+  type HeadRelativeCommand,
+  type Snake3DState,
+} from './game/snake3dEngine';
 import { SOUND_EFFECTS } from './game/soundEffects';
 import type {
   AchievementId,
@@ -139,21 +203,36 @@ import type {
   BotSpeed,
   CustomizationCategory,
   Direction,
+  EatParticleStyleSetting,
   GameMode,
   GameSettings,
   GameState,
   GridDimensions,
+  GridPoint,
   LevelConfig,
   LevelGameSpeed,
+  LimitedTimeConfig,
   MusicTrackId,
+  OpenWorldConfig,
   PlayableSnakeState,
   PlayerSaveDataV2,
   RunSummary,
   SfxToggles,
+  Snake3DConfig,
   SoundEffectId,
   SoundPackId,
   SpeedPreset,
+  WorldCollectibleItem,
 } from './game/types';
+import {
+  collectAndOpenWorldReward,
+  creditGameplayCoins,
+  evaluateFoodMilestones,
+  MAX_ACTIVE_WORLD_COLLECTIBLES,
+  spawnWorldCollectible,
+  stepWorldCollectibles,
+  WORLD_MILESTONE_COLLECTIBLE_TTL_MS,
+} from './game/worldChests';
 import {
   cycleParticleStyleSetting,
   filterWalletSkins,
@@ -180,7 +259,10 @@ const DEATH_ANIMATION_DURATION_SEC = 0.62;
 type PendingLaunchAction =
   | { type: 'single' }
   | { type: 'bots' }
-  | { type: 'level'; levelNumber: number };
+  | { type: 'level'; levelNumber: number }
+  | { type: 'limited' }
+  | { type: 'openworld' }
+  | { type: '3d' };
 
 function toBotHudScores(match: BotMatchState): BotHudScore[] {
   return match.snakes.map((s) => ({
@@ -219,7 +301,99 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [menuSelectedIndex, setMenuSelectedIndex] = useState(0);
+  const [playzoneFocusIndex, setPlayzoneFocusIndex] = useState(0);
   const [multiplayerSelectedIndex, setMultiplayerSelectedIndex] = useState(0);
+  const [limitedConfig, setLimitedConfig] = useState<LimitedTimeConfig>(() => ({
+    skinId: saveData.ownedSkins.includes(saveData.settings.selectedSkinId)
+      ? saveData.settings.selectedSkinId
+      : (saveData.ownedSkins[0] ?? 'acid-arcade'),
+    backgroundId: saveData.ownedBackgrounds.includes(
+      saveData.settings.selectedBackgroundId,
+    )
+      ? saveData.settings.selectedBackgroundId
+      : (saveData.ownedBackgrounds[0] ?? 'dotted-dark'),
+    effectId: saveData.settings.vfx.eatParticleStyle ?? 'auto',
+    musicTrackId: saveData.ownedMusic.includes(
+      saveData.settings.selectedMusicTrackId,
+    )
+      ? saveData.settings.selectedMusicTrackId
+      : (saveData.ownedMusic[0] ?? 'arcade-retro'),
+    musicEnabled: saveData.settings.musicEnabled,
+    sfxEnabled: saveData.settings.soundEnabled,
+    timeLimitSeconds: 60,
+    foodGoal: 15,
+  }));
+  const [openWorldConfig, setOpenWorldConfig] = useState<OpenWorldConfig>(
+    () => ({
+      skinId: saveData.ownedSkins.includes(saveData.settings.selectedSkinId)
+        ? saveData.settings.selectedSkinId
+        : (saveData.ownedSkins[0] ?? 'acid-arcade'),
+      backgroundId: saveData.ownedBackgrounds.includes(
+        saveData.settings.selectedBackgroundId,
+      )
+        ? saveData.settings.selectedBackgroundId
+        : (saveData.ownedBackgrounds[0] ?? 'dotted-dark'),
+      effectId: saveData.settings.vfx.eatParticleStyle ?? 'auto',
+      musicTrackId: saveData.ownedMusic.includes(
+        saveData.settings.selectedMusicTrackId,
+      )
+        ? saveData.settings.selectedMusicTrackId
+        : (saveData.ownedMusic[0] ?? 'arcade-retro'),
+      musicEnabled: saveData.settings.musicEnabled,
+      sfxEnabled: saveData.settings.soundEnabled,
+      botCount: 30,
+    }),
+  );
+  const [snake3dConfig, setSnake3dConfig] = useState<Snake3DConfig>(() => ({
+    skinId: saveData.ownedSkins.includes(saveData.settings.selectedSkinId)
+      ? saveData.settings.selectedSkinId
+      : (saveData.ownedSkins[0] ?? 'acid-arcade'),
+    backgroundId: saveData.ownedBackgrounds.includes(
+      saveData.settings.selectedBackgroundId,
+    )
+      ? saveData.settings.selectedBackgroundId
+      : (saveData.ownedBackgrounds[0] ?? 'dotted-dark'),
+    effectId: saveData.settings.vfx.eatParticleStyle ?? 'auto',
+    musicTrackId: saveData.ownedMusic.includes(
+      saveData.settings.selectedMusicTrackId,
+    )
+      ? saveData.settings.selectedMusicTrackId
+      : (saveData.ownedMusic[0] ?? 'arcade-retro'),
+    musicEnabled: saveData.settings.musicEnabled,
+    sfxEnabled: saveData.settings.soundEnabled,
+    botCount: 4,
+    speedPreset: saveData.settings.speedPreset,
+  }));
+  const [modeSetupFocusRow, setModeSetupFocusRow] = useState<number>(8);
+  const [modeSetupActionCol, setModeSetupActionCol] = useState<0 | 1>(1);
+  const [limitedHud, setLimitedHud] = useState({
+    score: 0,
+    foodCollected: 0,
+    foodGoal: 15,
+    remainingMs: 60_000,
+  });
+  const [openWorldHud, setOpenWorldHud] = useState<{
+    score: number;
+    playerLength: number;
+    aliveBotCount: number;
+    totalBotCount: number;
+    totalFoodEatenAllSnakes: number;
+    nextRatMilestone: number;
+    ratActive: boolean;
+    boundaryInfo: OpenWorldBoundaryDistanceInfo | null;
+    leaderboard: OpenWorldLeaderboardEntry[];
+  }>({
+    score: 0,
+    playerLength: 5,
+    aliveBotCount: 30,
+    totalBotCount: 30,
+    totalFoodEatenAllSnakes: 0,
+    nextRatMilestone: 200,
+    ratActive: false,
+    boundaryInfo: null,
+    leaderboard: [],
+  });
+  const [snake3dHud, setSnake3dHud] = useState<Snake3DState | null>(null);
   const [customizationScreenMode, setCustomizationScreenMode] =
     useState<CustomizationScreenMode>('hub');
   const [customizationHubIndex, setCustomizationHubIndex] = useState<number>(0);
@@ -317,6 +491,11 @@ export default function App() {
   const [walletFooterCol, setWalletFooterCol] = useState<0 | 1>(0);
   const [walletPreviewPulseKey, setWalletPreviewPulseKey] = useState<number>(0);
   const [walletToast, setWalletToast] = useState<string | null>(null);
+  const [cinematicRewardModal, setCinematicRewardModal] =
+    useState<RewardRevealPayload | null>(null);
+  const [worldMilestoneToast, setWorldMilestoneToast] = useState<string | null>(
+    null,
+  );
   const [powerUpHud, setPowerUpHud] = useState<PowerUpHudFlags>({
     magnet: false,
     shield: false,
@@ -358,7 +537,14 @@ export default function App() {
   const highScoreRef = useRef<number>(highScore);
   const runStartHighScoreRef = useRef<number>(highScore);
   const menuSelectedRef = useRef<number>(menuSelectedIndex);
+  const playzoneFocusRef = useRef<number>(playzoneFocusIndex);
+  const playzoneOriginRef = useRef<'playzone' | 'multiplayer'>('playzone');
   const multiplayerSelectedRef = useRef<number>(multiplayerSelectedIndex);
+  const limitedConfigRef = useRef<LimitedTimeConfig>(limitedConfig);
+  const openWorldConfigRef = useRef<OpenWorldConfig>(openWorldConfig);
+  const snake3dConfigRef = useRef<Snake3DConfig>(snake3dConfig);
+  const modeSetupFocusRowRef = useRef<number>(modeSetupFocusRow);
+  const modeSetupActionColRef = useRef<0 | 1>(modeSetupActionCol);
   const customizationScreenModeRef = useRef<CustomizationScreenMode>(
     customizationScreenMode,
   );
@@ -430,6 +616,28 @@ export default function App() {
 
   const snakeStateRef = useRef<PlayableSnakeState | null>(null);
   const botMatchRef = useRef<BotMatchState | null>(null);
+  const limitedMatchRef = useRef<LimitedTimeState | null>(null);
+  const limitedHudStampRef = useRef<{
+    score: number;
+    foodCollected: number;
+    foodGoal: number;
+    displayBucket: number;
+  }>({
+    score: -1,
+    foodCollected: -1,
+    foodGoal: -1,
+    displayBucket: -1,
+  });
+  const openWorldMatchRef = useRef<OpenWorldState | null>(null);
+  const openWorldCamRef = useRef<OpenWorldCamera>({
+    x: OPEN_WORLD_COLS / 2,
+    y: OPEN_WORLD_ROWS / 2,
+  });
+  const openWorldMinimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastOpenWorldHudSyncRef = useRef<number>(0);
+  const snake3dStateRef = useRef<Snake3DState | null>(null);
+  const snake3dMinimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastSnake3dHudSyncRef = useRef<number>(0);
   const bgSnakesRef = useRef<BackgroundSnake[]>(
     createBackgroundSnakes(
       viewportRef.current.width,
@@ -446,6 +654,15 @@ export default function App() {
   const ensureRafRef = useRef<() => void>(() => {});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const achievementToastTimerRef = useRef<number | null>(null);
+  const customNoticeTimerRef = useRef<number | null>(null);
+  const cinematicRewardModalRef = useRef<RewardRevealPayload | null>(null);
+  const rewardQueueRef = useRef<RewardRevealPayload[]>([]);
+  const worldMilestoneToastTimerRef = useRef<number | null>(null);
+  const runFoodEatenRef = useRef<number>(0);
+  const triggeredFoodMilestonesRef = useRef<Set<number>>(new Set());
+  const pendingFoodRewardsRef = useRef<
+    import('./game/types').PendingWorldReward[]
+  >([]);
   const powerUpHudRef = useRef<PowerUpHudFlags>({
     magnet: false,
     shield: false,
@@ -613,6 +830,220 @@ export default function App() {
     [],
   );
 
+  const openOrQueueRewardReveal = useCallback(
+    (payload: RewardRevealPayload) => {
+      if (!cinematicRewardModalRef.current) {
+        cinematicRewardModalRef.current = payload;
+        setCinematicRewardModal(payload);
+      } else {
+        rewardQueueRef.current.push(payload);
+      }
+    },
+    [],
+  );
+
+  const handleCollectRewardModal = useCallback(() => {
+    soundManager.playMenuSelect();
+    const next = rewardQueueRef.current.shift() ?? null;
+    cinematicRewardModalRef.current = next;
+    setCinematicRewardModal(next);
+  }, []);
+
+  const showWorldMilestoneNotice = useCallback((text: string) => {
+    if (worldMilestoneToastTimerRef.current !== null) {
+      window.clearTimeout(worldMilestoneToastTimerRef.current);
+    }
+    setWorldMilestoneToast(text);
+    worldMilestoneToastTimerRef.current = window.setTimeout(() => {
+      setWorldMilestoneToast(null);
+      worldMilestoneToastTimerRef.current = null;
+    }, 3400);
+  }, []);
+
+  const resetRunFoodMilestoneState = useCallback(() => {
+    runFoodEatenRef.current = 0;
+    triggeredFoodMilestonesRef.current = new Set();
+    pendingFoodRewardsRef.current = [];
+  }, []);
+
+  const recordPlayerFoodEatenForRun = useCallback((foodDelta: number) => {
+    const safeDelta = Math.max(0, Math.floor(foodDelta));
+    if (safeDelta <= 0) return;
+    const prevCount = runFoodEatenRef.current;
+    const nextCount = prevCount + safeDelta;
+    runFoodEatenRef.current = nextCount;
+    const evalRes = evaluateFoodMilestones({
+      prevFoodCount: prevCount,
+      nextFoodCount: nextCount,
+      triggeredMilestones: triggeredFoodMilestonesRef.current,
+    });
+    if (evalRes.unlocked.length > 0) {
+      triggeredFoodMilestonesRef.current = new Set(evalRes.triggeredMilestones);
+      for (const reward of evalRes.unlocked) {
+        const alreadyQueued = pendingFoodRewardsRef.current.some(
+          (q) =>
+            q.milestoneFoodCount !== undefined &&
+            q.milestoneFoodCount === reward.milestoneFoodCount,
+        );
+        if (!alreadyQueued) {
+          pendingFoodRewardsRef.current.push(reward);
+        }
+      }
+    }
+  }, []);
+
+  const awardInMatchGameplayCoins = useCallback(
+    (coinsEarned: number) => {
+      if (coinsEarned <= 0) return;
+      const prog = creditGameplayCoins(
+        saveDataRef.current,
+        coinsEarned,
+        Date.now(),
+      );
+      commitSaveData(() => prog.save);
+    },
+    [commitSaveData],
+  );
+
+  const stepAndCollectWorldRewardsForMode = useCallback(
+    (params: {
+      cols: number;
+      rows: number;
+      items: WorldCollectibleItem[] | undefined;
+      occupiedPoints: GridPoint[];
+      playerHead: GridPoint | null;
+      dtMs: number;
+      magnetActive: boolean;
+      toroidal: boolean;
+      spawnParticles: boolean;
+    }): WorldCollectibleItem[] => {
+      const {
+        cols,
+        rows,
+        items,
+        occupiedPoints,
+        playerHead,
+        dtMs,
+        magnetActive,
+        toroidal,
+        spawnParticles,
+      } = params;
+
+      const working = items ? items.slice() : [];
+
+      if (
+        pendingFoodRewardsRef.current.length > 0 &&
+        working.length < MAX_ACTIVE_WORLD_COLLECTIBLES
+      ) {
+        const nextReward = pendingFoodRewardsRef.current[0];
+        const alreadyOnMap = working.some(
+          (active) =>
+            active.queueRewardId === nextReward.id ||
+            (nextReward.milestoneFoodCount !== undefined &&
+              active.milestoneFoodCount === nextReward.milestoneFoodCount),
+        );
+        if (alreadyOnMap) {
+          pendingFoodRewardsRef.current.shift();
+        } else {
+          const isLargeArena = Math.max(cols, rows) > 60;
+          const spawned = spawnWorldCollectible({
+            cols,
+            rows,
+            activeItems: working,
+            occupiedPoints,
+            playerHead,
+            entityKind: nextReward.entityKind,
+            tier: nextReward.tier,
+            source: 'food_milestone',
+            queueRewardId: nextReward.id,
+            milestoneFoodCount: nextReward.milestoneFoodCount,
+            rewardName: nextReward.rewardName,
+            ttlMs: WORLD_MILESTONE_COLLECTIBLE_TTL_MS,
+            maxHeadDistance: isLargeArena ? 22 : undefined,
+          });
+          if (spawned) {
+            pendingFoodRewardsRef.current.shift();
+            working.push(spawned);
+            soundManager.playAchievement();
+            const rewardLabel =
+              nextReward.rewardName ??
+              (nextReward.entityKind === 'chest'
+                ? 'Normal Chest'
+                : 'Mystery Box');
+            const foodMilestoneLabel =
+              nextReward.milestoneFoodCount !== undefined
+                ? `${nextReward.milestoneFoodCount.toLocaleString()} Food`
+                : 'Food Milestone';
+            showWorldMilestoneNotice(
+              `${foodMilestoneLabel} Milestone! ${rewardLabel} appeared in arena`,
+            );
+          }
+        }
+      }
+
+      if (working.length === 0) return working;
+
+      const stepRes = stepWorldCollectibles({
+        items: working,
+        dtMs,
+        playerHead,
+        cols,
+        rows,
+        magnetActive,
+        toroidal,
+      });
+
+      for (const picked of stepRes.collected) {
+        const colRes = collectAndOpenWorldReward(saveDataRef.current, picked);
+        if (colRes.ok && colRes.reward) {
+          commitSaveData(() => colRes.save);
+          soundManager.playVictory();
+          if (spawnParticles) {
+            spawnEatBurst(
+              particlePoolRef.current,
+              picked.x,
+              picked.y,
+              20,
+              Math.random,
+              picked.tier === 'premium'
+                ? '#FACC15'
+                : picked.tier === 'epic'
+                  ? '#C084FC'
+                  : '#38BDF8',
+            );
+          }
+          const fallbackTitle =
+            picked.entityKind === 'chest'
+              ? `${picked.tier === 'premium' ? 'Premium' : picked.tier === 'epic' ? 'Epic' : 'Normal'} Chest`
+              : 'Mystery Box';
+          const exactTitle = picked.rewardName ?? fallbackTitle;
+          openOrQueueRewardReveal({
+            id: picked.id,
+            category:
+              picked.entityKind === 'chest' ? 'world-chest' : 'mystery-box',
+            entityKind: picked.entityKind,
+            tier: picked.tier,
+            rarityLabel: `${picked.tier.toUpperCase()} TIER`,
+            title: exactTitle,
+            subtitle:
+              picked.milestoneFoodCount !== undefined
+                ? `${picked.milestoneFoodCount.toLocaleString()} Food Milestone`
+                : 'Arena Milestone Reward',
+            rewardLabel: colRes.reward.label,
+            coinsAwarded:
+              colRes.reward.coinsAwarded > 0
+                ? colRes.reward.coinsAwarded
+                : undefined,
+            skipOpeningStage: false,
+          });
+        }
+      }
+
+      return stepRes.remaining;
+    },
+    [commitSaveData, openOrQueueRewardReveal, showWorldMilestoneNotice],
+  );
+
   const flushBufferedProgress = useCallback(
     (persistNow: boolean) => {
       if (gameModeRef.current === 'single') {
@@ -694,7 +1125,8 @@ export default function App() {
     };
   }, []);
 
-  const shouldHideCursor = isFullscreen || gameState === 'playing';
+  const shouldHideCursor =
+    isFullscreen || (gameState === 'playing' && !cinematicRewardModal);
 
   const applyCursorVisibility = useCallback((hidden: boolean) => {
     const root = document.documentElement;
@@ -742,7 +1174,8 @@ export default function App() {
     const activeFullscreen =
       Boolean(document.fullscreenElement) || isFullscreenRef.current;
     applyCursorVisibility(
-      activeFullscreen || gameStateRef.current === 'playing',
+      activeFullscreen ||
+        (gameStateRef.current === 'playing' && !cinematicRewardModalRef.current),
     );
   }, [applyCursorVisibility]);
 
@@ -750,7 +1183,11 @@ export default function App() {
   useEffect(() => {
     gameStateRef.current = gameState;
     document.body.dataset.state = gameState;
-    if (document.activeElement instanceof HTMLButtonElement) {
+    if (gameState === 'playing') {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    } else if (document.activeElement instanceof HTMLButtonElement) {
       document.activeElement.blur();
     }
     lastFrozenDrawKeyRef.current = '';
@@ -775,7 +1212,7 @@ export default function App() {
       if (
         document.fullscreenElement ||
         isFullscreenRef.current ||
-        gameStateRef.current === 'playing'
+        (gameStateRef.current === 'playing' && !cinematicRewardModalRef.current)
       ) {
         applyCursorVisibility(true);
       }
@@ -802,22 +1239,57 @@ export default function App() {
     saveDataRef.current = saveData;
     settingsRef.current = saveData.settings;
     highScoreRef.current = Math.max(highScoreRef.current, saveData.highScore);
+    const isLimitedScope =
+      gameState === 'limitedtime_setup' || gameMode === 'limited';
+    const isOpenWorldScope =
+      gameState === 'openworld_setup' || gameMode === 'openworld';
+    const is3dScope =
+      gameState === 'snake3d_setup' || gameMode === '3d';
+    const resolvedSoundEnabled = isLimitedScope
+      ? limitedConfig.sfxEnabled
+      : isOpenWorldScope
+        ? openWorldConfig.sfxEnabled
+        : is3dScope
+          ? snake3dConfig.sfxEnabled
+          : saveData.settings.soundEnabled;
+    const resolvedMusicEnabled = isLimitedScope
+      ? limitedConfig.musicEnabled
+      : isOpenWorldScope
+        ? openWorldConfig.musicEnabled
+        : is3dScope
+          ? snake3dConfig.musicEnabled
+          : saveData.settings.musicEnabled;
+    const resolvedMusicTrackId = isLimitedScope
+      ? limitedConfig.musicTrackId
+      : isOpenWorldScope
+        ? openWorldConfig.musicTrackId
+        : is3dScope
+          ? snake3dConfig.musicTrackId
+          : gameModeRef.current === 'level' && activeLevelConfigRef.current
+            ? activeLevelConfigRef.current.musicTrackId
+            : saveData.settings.selectedMusicTrackId;
+
     soundManager.applySettings({
-      soundEnabled: saveData.settings.soundEnabled,
+      soundEnabled: resolvedSoundEnabled,
       sfxVolume: saveData.settings.sfxVolume,
-      musicEnabled: saveData.settings.musicEnabled,
+      musicEnabled: resolvedMusicEnabled,
       musicVolume: saveData.settings.musicVolume,
       muted: saveData.settings.muted,
-      selectedMusicTrackId:
-        gameModeRef.current === 'level' && activeLevelConfigRef.current
-          ? activeLevelConfigRef.current.musicTrackId
-          : saveData.settings.selectedMusicTrackId,
+      selectedMusicTrackId: resolvedMusicTrackId,
       selectedSoundEffectId: saveData.settings.selectedSoundEffectId,
       selectedClickEffectId: saveData.settings.selectedClickEffectId,
       selectedSoundPackId: saveData.settings.selectedSoundPackId,
       sfxToggles: saveData.settings.sfxToggles,
     });
-  }, [saveData, gameMode, activeLevelNumber]);
+  }, [
+    saveData,
+    gameMode,
+    activeLevelNumber,
+    gameState,
+    limitedConfig,
+    openWorldConfig,
+    snake3dConfig,
+  ]);
 
   // Sync dynamic background music track + pause + score intensity + clear previews when leaving music/effects/shop/wallet
   useEffect(() => {
@@ -826,7 +1298,10 @@ export default function App() {
         customizationScreenMode === 'subpage' &&
         customizationCategory === 'music') ||
       (gameState === 'shop' && shopSection === 'music') ||
-      (gameState === 'wallet' && walletSection === 'musics');
+      (gameState === 'wallet' && walletSection === 'musics') ||
+      gameState === 'limitedtime_setup' ||
+      gameState === 'openworld_setup' ||
+      gameState === 'snake3d_setup';
 
     if (!inMusicPreviewableScreen && soundManager.getPreviewTrackId() !== null) {
       soundManager.stopPreviewTrack();
@@ -849,9 +1324,13 @@ export default function App() {
 
     const isMenu =
       gameState === 'title' ||
+      gameState === 'playzone' ||
       gameState === 'multiplayer' ||
       gameState === 'room' ||
       gameState === 'botsetup' ||
+      gameState === 'limitedtime_setup' ||
+      gameState === 'openworld_setup' ||
+      gameState === 'snake3d_setup' ||
       gameState === 'levels' ||
       gameState === 'levelconfig' ||
       gameState === 'wallet' ||
@@ -863,22 +1342,27 @@ export default function App() {
       gameState === 'settings';
 
     const currentLiveScore =
-      snakeStateRef.current?.score ?? botMatchRef.current?.snakes[0]?.score ?? 0;
+      snakeStateRef.current?.score ??
+      botMatchRef.current?.snakes[0]?.score ??
+      limitedMatchRef.current?.snake.score ??
+      openWorldMatchRef.current?.snakes[0]?.score ??
+      snake3dStateRef.current?.snakes[0]?.score ??
+      0;
+
+    const musicContext =
+      gameMode === 'bots' ||
+      gameMode === 'level' ||
+      gameMode === 'openworld' ||
+      gameMode === '3d'
+        ? 'bots'
+        : 'single';
 
     if (isMenu) {
       soundManager.setMusicState('menu', false, 0);
     } else if (gameState === 'playing') {
-      soundManager.setMusicState(
-        gameMode === 'bots' || gameMode === 'level' ? 'bots' : 'single',
-        false,
-        currentLiveScore,
-      );
+      soundManager.setMusicState(musicContext, false, currentLiveScore);
     } else if (gameState === 'paused') {
-      soundManager.setMusicState(
-        gameMode === 'bots' || gameMode === 'level' ? 'bots' : 'single',
-        true,
-        currentLiveScore,
-      );
+      soundManager.setMusicState(musicContext, true, currentLiveScore);
     } else {
       soundManager.setMusicState('none', true, 0);
     }
@@ -920,8 +1404,20 @@ export default function App() {
   }, [menuSelectedIndex]);
 
   useEffect(() => {
+    playzoneFocusRef.current = playzoneFocusIndex;
+  }, [playzoneFocusIndex]);
+
+  useEffect(() => {
     multiplayerSelectedRef.current = multiplayerSelectedIndex;
   }, [multiplayerSelectedIndex]);
+
+  useEffect(() => {
+    limitedConfigRef.current = limitedConfig;
+  }, [limitedConfig]);
+
+  useEffect(() => {
+    openWorldConfigRef.current = openWorldConfig;
+  }, [openWorldConfig]);
 
   useEffect(() => {
     customizationScreenModeRef.current = customizationScreenMode;
@@ -1131,6 +1627,15 @@ export default function App() {
       shopPreviewItemId: shopPreviewItemIdRef.current,
       shopLiveBgPeek: shopLiveBgPeekRef.current,
       powerUpHud: powerUpHudRef.current,
+      playzoneFocusIndex: playzoneFocusRef.current,
+      limitedConfig: limitedConfigRef.current,
+      openWorldConfig: openWorldConfigRef.current,
+      snake3dConfig: snake3dConfigRef.current,
+      modeSetupFocusRow: modeSetupFocusRowRef.current,
+      modeSetupActionCol: modeSetupActionColRef.current,
+      limitedMatch: limitedMatchRef.current,
+      openWorldMatch: openWorldMatchRef.current,
+      snake3d: snake3dStateRef.current,
       settings: settingsRef.current,
       ownedSkins: saveDataRef.current.ownedSkins,
       highScore: highScoreRef.current,
@@ -1139,6 +1644,31 @@ export default function App() {
     });
     return () => {
       delete win.__SNAKE_TEST_STATE__;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (lockedLevelTimerRef.current !== null) {
+        window.clearTimeout(lockedLevelTimerRef.current);
+        lockedLevelTimerRef.current = null;
+      }
+      if (walletToastTimerRef.current !== null) {
+        window.clearTimeout(walletToastTimerRef.current);
+        walletToastTimerRef.current = null;
+      }
+      if (achievementToastTimerRef.current !== null) {
+        window.clearTimeout(achievementToastTimerRef.current);
+        achievementToastTimerRef.current = null;
+      }
+      if (customNoticeTimerRef.current !== null) {
+        window.clearTimeout(customNoticeTimerRef.current);
+        customNoticeTimerRef.current = null;
+      }
+      if (worldMilestoneToastTimerRef.current !== null) {
+        window.clearTimeout(worldMilestoneToastTimerRef.current);
+        worldMilestoneToastTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1166,6 +1696,14 @@ export default function App() {
     activeLevelNumberRef.current = null;
     setActiveLevelNumber(null);
     botMatchRef.current = null;
+    limitedMatchRef.current = null;
+    openWorldMatchRef.current = null;
+    snake3dStateRef.current = null;
+    setSnake3dHud(null);
+    resetRunFoodMilestoneState();
+    rewardQueueRef.current = [];
+    cinematicRewardModalRef.current = null;
+    setCinematicRewardModal(null);
     snakeStateRef.current = createInitialSnakeState(dims.cols, dims.rows);
     tickAccumulatorRef.current = 0;
     eatEffectAgeRef.current = null;
@@ -1183,6 +1721,8 @@ export default function App() {
     syncAbilityHud(null, null);
     syncLevelObjectiveHud(null);
     resetMatchLiveStats(0);
+    pauseSelectedRef.current = 0;
+    gameOverSelectedRef.current = 0;
     setPauseSelectedIndex(0);
     setGameOverSelectedIndex(0);
     gameStateRef.current = 'playing';
@@ -1205,6 +1745,14 @@ export default function App() {
       activeLevelNumberRef.current = null;
       setActiveLevelNumber(null);
       snakeStateRef.current = null;
+      limitedMatchRef.current = null;
+      openWorldMatchRef.current = null;
+      snake3dStateRef.current = null;
+      setSnake3dHud(null);
+      resetRunFoodMilestoneState();
+      rewardQueueRef.current = [];
+      cinematicRewardModalRef.current = null;
+      setCinematicRewardModal(null);
       const match = createInitialBotMatch(
         dims.cols,
         dims.rows,
@@ -1231,6 +1779,8 @@ export default function App() {
       syncPowerUpHud(null);
       syncAbilityHud(null, null);
       syncLevelObjectiveHud(null);
+      pauseSelectedRef.current = 0;
+      gameOverSelectedRef.current = 0;
       setPauseSelectedIndex(0);
       setGameOverSelectedIndex(0);
       gameStateRef.current = 'playing';
@@ -1255,6 +1805,14 @@ export default function App() {
       const dims = computeGridDimensions(width, height);
       gridRef.current = dims;
       snakeStateRef.current = null;
+      limitedMatchRef.current = null;
+      openWorldMatchRef.current = null;
+      snake3dStateRef.current = null;
+      setSnake3dHud(null);
+      resetRunFoodMilestoneState();
+      rewardQueueRef.current = [];
+      cinematicRewardModalRef.current = null;
+      setCinematicRewardModal(null);
 
       activeLevelConfigRef.current = cfg;
       activeLevelNumberRef.current = levelNumber;
@@ -1308,6 +1866,9 @@ export default function App() {
         progressLabel: initProgress.progressLabel,
         completed: false,
       });
+      pauseSelectedRef.current = 0;
+      gameOverSelectedRef.current = 0;
+      levelVictoryFocusIndexRef.current = 0;
       setPauseSelectedIndex(0);
       setGameOverSelectedIndex(0);
       setLevelVictoryFocusIndex(0);
@@ -1318,6 +1879,244 @@ export default function App() {
     },
     [applyCursorVisibility, resetMatchLiveStats, syncAbilityHud, syncLevelObjectiveHud, syncPowerUpHud],
   );
+
+  const buildOpenWorldHudSnapshot = useCallback((ow: OpenWorldState) => {
+    const player = ow.snakes[0];
+    const leaderboard: OpenWorldLeaderboardEntry[] = ow.snakes
+      .filter((s) => s.alive)
+      .sort((a, b) => b.score - a.score || b.segments.length - a.segments.length)
+      .slice(0, 12)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        color: s.color,
+        score: s.score,
+        foodCollected: s.foodCollected,
+        length: s.segments.length,
+        isPlayer: !s.isBot,
+      }));
+    if (player && !player.alive) {
+      leaderboard.push({
+        id: player.id,
+        name: player.name,
+        color: player.color,
+        score: player.score,
+        foodCollected: player.foodCollected,
+        length: player.segments.length,
+        isPlayer: true,
+      });
+    }
+    const aliveBotCount = ow.snakes
+      .slice(1)
+      .reduce((acc, s) => acc + (s.alive ? 1 : 0), 0);
+    const pHead = player?.segments[0];
+    const boundaryInfo =
+      player?.alive && pHead
+        ? getOpenWorldBoundaryDistance(pHead.x, pHead.y, ow.cols, ow.rows)
+        : null;
+    return {
+      score: player?.score ?? 0,
+      playerLength: player?.segments.length ?? 0,
+      aliveBotCount,
+      totalBotCount: ow.botCount,
+      totalFoodEatenAllSnakes: ow.totalFoodEatenAllSnakes,
+      nextRatMilestone: getNextOpenWorldRatMilestone(ow.lastRatMilestoneTriggered),
+      ratActive: ow.rat !== null,
+      boundaryInfo,
+      leaderboard,
+    };
+  }, []);
+
+  const launchLimitedTimeImmediate = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    const { width, height } = viewportRef.current;
+    const dims = computeGridDimensions(width, height);
+    gridRef.current = dims;
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    snakeStateRef.current = null;
+    botMatchRef.current = null;
+    openWorldMatchRef.current = null;
+    snake3dStateRef.current = null;
+    setSnake3dHud(null);
+    resetRunFoodMilestoneState();
+    rewardQueueRef.current = [];
+    cinematicRewardModalRef.current = null;
+    setCinematicRewardModal(null);
+
+    const cfg = limitedConfigRef.current;
+    const match = createLimitedTimeMatch(dims.cols, dims.rows, cfg);
+    limitedMatchRef.current = match;
+    limitedHudStampRef.current = {
+      score: 0,
+      foodCollected: 0,
+      foodGoal: match.foodGoal,
+      displayBucket: Math.ceil(match.remainingMs / 1000),
+    };
+    setLimitedHud({
+      score: 0,
+      foodCollected: 0,
+      foodGoal: match.foodGoal,
+      remainingMs: match.remainingMs,
+    });
+
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    bgOpacityRef.current = 0;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    gameModeRef.current = 'limited';
+    setGameMode('limited');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(match.snake.segments.length);
+    setPauseSelectedIndex(0);
+    setGameOverSelectedIndex(0);
+    gameStateRef.current = 'playing';
+    applyCursorVisibility(true);
+    setGameState('playing');
+    soundManager.playStart();
+  }, [
+    applyCursorVisibility,
+    resetMatchLiveStats,
+    syncAbilityHud,
+    syncLevelObjectiveHud,
+    syncPowerUpHud,
+  ]);
+
+  const launchOpenWorldImmediate = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    snakeStateRef.current = null;
+    botMatchRef.current = null;
+    limitedMatchRef.current = null;
+    snake3dStateRef.current = null;
+    setSnake3dHud(null);
+    resetRunFoodMilestoneState();
+    rewardQueueRef.current = [];
+    cinematicRewardModalRef.current = null;
+    setCinematicRewardModal(null);
+
+    const cfg = openWorldConfigRef.current;
+    const match = createOpenWorldMatch(
+      cfg.botCount,
+      cfg.skinId,
+      saveDataRef.current.playerName || 'You',
+      Math.random,
+    );
+    openWorldMatchRef.current = match;
+    const pHead = match.snakes[0]?.segments[0];
+    openWorldCamRef.current = pHead
+      ? { x: pHead.x, y: pHead.y }
+      : { x: match.cols / 2, y: match.rows / 2 };
+    setOpenWorldHud(buildOpenWorldHudSnapshot(match));
+    lastOpenWorldHudSyncRef.current = performance.now();
+
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    bgOpacityRef.current = 0;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    gameModeRef.current = 'openworld';
+    setGameMode('openworld');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(match.snakes[0]?.segments.length ?? 5);
+    setPauseSelectedIndex(0);
+    setGameOverSelectedIndex(0);
+    gameStateRef.current = 'playing';
+    applyCursorVisibility(true);
+    setGameState('playing');
+    soundManager.playStart();
+  }, [
+    applyCursorVisibility,
+    buildOpenWorldHudSnapshot,
+    resetMatchLiveStats,
+    syncAbilityHud,
+    syncLevelObjectiveHud,
+    syncPowerUpHud,
+  ]);
+
+  const launch3DSnakeImmediate = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    snakeStateRef.current = null;
+    botMatchRef.current = null;
+    limitedMatchRef.current = null;
+    openWorldMatchRef.current = null;
+    resetRunFoodMilestoneState();
+    rewardQueueRef.current = [];
+    cinematicRewardModalRef.current = null;
+    setCinematicRewardModal(null);
+
+    const cfg = snake3dConfigRef.current;
+    const activeSkin = getSkinById(cfg.skinId);
+    const sim = createInitialSnake3DState(
+      saveDataRef.current.playerName || 'You',
+      activeSkin.primaryColor,
+      Math.random,
+      SNAKE_3D_GRID_SIZE,
+      {
+        botCount: cfg.botCount,
+        speedPreset: cfg.speedPreset,
+        skinId: cfg.skinId,
+        accentColor: activeSkin.accentColor,
+        cinematicIntro: true,
+      },
+    );
+    snake3dStateRef.current = sim;
+    setSnake3dHud(sim);
+    lastSnake3dHudSyncRef.current = performance.now();
+
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    bgOpacityRef.current = 0;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    gameModeRef.current = '3d';
+    setGameMode('3d');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(sim.snakes[0]?.segments.length ?? 5);
+    setPauseSelectedIndex(0);
+    setGameOverSelectedIndex(0);
+    gameStateRef.current = 'playing';
+    applyCursorVisibility(true);
+    setGameState('playing');
+    soundManager.playStart();
+  }, [
+    applyCursorVisibility,
+    resetMatchLiveStats,
+    syncAbilityHud,
+    syncLevelObjectiveHud,
+    syncPowerUpHud,
+  ]);
 
   // Name-gated launch wrappers
   const requestStartSinglePlayer = useCallback(() => {
@@ -1347,6 +2146,30 @@ export default function App() {
     [launchLevelImmediate],
   );
 
+  const requestStartLimitedTime = useCallback(() => {
+    if (!saveDataRef.current.playerName) {
+      setPendingLaunch({ type: 'limited' });
+      return;
+    }
+    launchLimitedTimeImmediate();
+  }, [launchLimitedTimeImmediate]);
+
+  const requestStartOpenWorld = useCallback(() => {
+    if (!saveDataRef.current.playerName) {
+      setPendingLaunch({ type: 'openworld' });
+      return;
+    }
+    launchOpenWorldImmediate();
+  }, [launchOpenWorldImmediate]);
+
+  const requestStart3DSnake = useCallback(() => {
+    if (!saveDataRef.current.playerName) {
+      setPendingLaunch({ type: '3d' });
+      return;
+    }
+    launch3DSnakeImmediate();
+  }, [launch3DSnakeImmediate]);
+
   const handleConfirmPromptName = useCallback(
     (trimmedName: string) => {
       commitSaveData((prev) => ({
@@ -1362,12 +2185,21 @@ export default function App() {
         launchBotMatchImmediate();
       } else if (pending?.type === 'level') {
         launchLevelImmediate(pending.levelNumber);
+      } else if (pending?.type === 'limited') {
+        launchLimitedTimeImmediate();
+      } else if (pending?.type === 'openworld') {
+        launchOpenWorldImmediate();
+      } else if (pending?.type === '3d') {
+        launch3DSnakeImmediate();
       }
     },
     [
       commitSaveData,
+      launch3DSnakeImmediate,
       launchBotMatchImmediate,
       launchLevelImmediate,
+      launchLimitedTimeImmediate,
+      launchOpenWorldImmediate,
       launchSinglePlayerImmediate,
     ],
   );
@@ -1399,14 +2231,23 @@ export default function App() {
       launchLevelImmediate(activeLevelNumberRef.current);
     } else if (gameModeRef.current === 'bots') {
       launchBotMatchImmediate(botCountRef.current, botSpeedRef.current);
+    } else if (gameModeRef.current === 'limited') {
+      launchLimitedTimeImmediate();
+    } else if (gameModeRef.current === 'openworld') {
+      launchOpenWorldImmediate();
+    } else if (gameModeRef.current === '3d') {
+      launch3DSnakeImmediate();
     } else {
       launchSinglePlayerImmediate();
     }
   }, [
     commitSaveData,
     flushBufferedProgress,
+    launch3DSnakeImmediate,
     launchBotMatchImmediate,
     launchLevelImmediate,
+    launchLimitedTimeImmediate,
+    launchOpenWorldImmediate,
     launchSinglePlayerImmediate,
   ]);
 
@@ -1414,6 +2255,7 @@ export default function App() {
     if (gameStateRef.current !== 'playing') return;
     flushBufferedProgress(true);
     soundManager.playPause();
+    pauseSelectedRef.current = 0;
     setPauseSelectedIndex(0);
     gameStateRef.current = 'paused';
     syncCursorVisibility();
@@ -1469,6 +2311,10 @@ export default function App() {
     setActiveLevelNumber(null);
     snakeStateRef.current = null;
     botMatchRef.current = null;
+    limitedMatchRef.current = null;
+    openWorldMatchRef.current = null;
+    snake3dStateRef.current = null;
+    setSnake3dHud(null);
     tickAccumulatorRef.current = 0;
     eatEffectAgeRef.current = null;
     deathAgeRef.current = null;
@@ -1490,6 +2336,40 @@ export default function App() {
     setGameState('title');
   }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud]);
 
+  const goToPlayzone = useCallback(() => {
+    abandonMidMatchIfNeeded();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    soundManager.playMenuSelect();
+    activeLevelConfigRef.current = null;
+    activeLevelNumberRef.current = null;
+    setActiveLevelNumber(null);
+    snakeStateRef.current = null;
+    botMatchRef.current = null;
+    limitedMatchRef.current = null;
+    openWorldMatchRef.current = null;
+    snake3dStateRef.current = null;
+    setSnake3dHud(null);
+    tickAccumulatorRef.current = 0;
+    eatEffectAgeRef.current = null;
+    deathAgeRef.current = null;
+    deadBotFadeRef.current.clear();
+    clearParticlePool(particlePoolRef.current);
+    gameModeRef.current = 'single';
+    setGameMode('single');
+    setScore(0);
+    setBotScores([]);
+    setRunSummary(null);
+    syncPowerUpHud(null);
+    syncAbilityHud(null, null);
+    syncLevelObjectiveHud(null);
+    resetMatchLiveStats(0);
+    gameStateRef.current = 'playzone';
+    syncCursorVisibility();
+    setGameState('playzone');
+  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud]);
+
   const goToLevelSelect = useCallback(() => {
     abandonMidMatchIfNeeded();
     if (document.activeElement instanceof HTMLElement) {
@@ -1502,6 +2382,10 @@ export default function App() {
     setActiveLevelNumber(null);
     snakeStateRef.current = null;
     botMatchRef.current = null;
+    limitedMatchRef.current = null;
+    openWorldMatchRef.current = null;
+    snake3dStateRef.current = null;
+    setSnake3dHud(null);
     tickAccumulatorRef.current = 0;
     eatEffectAgeRef.current = null;
     deathAgeRef.current = null;
@@ -1625,7 +2509,11 @@ export default function App() {
 
   const showCustomNotice = useCallback((msg: string) => {
     setCustomNoticeMessage(msg);
-    window.setTimeout(() => {
+    if (customNoticeTimerRef.current !== null) {
+      window.clearTimeout(customNoticeTimerRef.current);
+    }
+    customNoticeTimerRef.current = window.setTimeout(() => {
+      customNoticeTimerRef.current = null;
       setCustomNoticeMessage((cur) => (cur === msg ? null : cur));
     }, 2600);
   }, []);
@@ -1899,6 +2787,7 @@ export default function App() {
 
   // Rewards Hub Actions
   const handleClaimDailyReward = useCallback(() => {
+    const claimedDay = saveDataRef.current.dailyReward.cycleDay;
     const res = claimDailyReward(saveDataRef.current);
     if (!res.ok) {
       soundManager.playMenuMove();
@@ -1908,10 +2797,22 @@ export default function App() {
     commitSaveData(() => res.save);
     soundManager.playVictory();
     setRewardsClaimToast(`Claimed +${res.amountAwarded} Coins (Daily Reward)!`);
-  }, [commitSaveData]);
+    openOrQueueRewardReveal({
+      id: `daily-${Date.now()}`,
+      category: 'daily',
+      title: `Day ${claimedDay} Daily Reward`,
+      subtitle: `Check-In Claim #${res.save.dailyReward.totalClaims}`,
+      rarityLabel: claimedDay === 7 ? 'Day 7 Milestone' : 'Daily Bonus',
+      rewardLabel: `+${res.amountAwarded} Coins`,
+      coinsAwarded: res.amountAwarded,
+      isMilestone: claimedDay === 7,
+      skipOpeningStage: true,
+    });
+  }, [commitSaveData, openOrQueueRewardReveal]);
 
   const handleClaimAchievementReward = useCallback(
     (id: AchievementId) => {
+      const def = ACHIEVEMENTS_CATALOG.find((a) => a.id === id);
       const res = claimAchievementReward(saveDataRef.current, id);
       if (!res.ok) {
         soundManager.playMenuMove();
@@ -1922,8 +2823,18 @@ export default function App() {
       setRewardsClaimToast(
         `Claimed +${res.amountAwarded} Coins (${res.transaction?.label ?? 'Achievement'})!`,
       );
+      openOrQueueRewardReveal({
+        id: `ach-${id}-${Date.now()}`,
+        category: 'achievement',
+        title: def?.name ?? 'Achievement Unlocked',
+        subtitle: def?.description ?? 'Milestone Completed',
+        rarityLabel: 'Achievement',
+        rewardLabel: `+${res.amountAwarded} Coins`,
+        coinsAwarded: res.amountAwarded,
+        skipOpeningStage: true,
+      });
     },
-    [commitSaveData],
+    [commitSaveData, openOrQueueRewardReveal],
   );
 
   const handleSpinWheelComplete = useCallback(
@@ -1944,25 +2855,55 @@ export default function App() {
             : `Won +${res.coinsAwarded} Coins!`
           : `Unlocked ${res.unlockedItemName ?? res.segment?.label ?? 'Reward'}!`;
       setRewardsClaimToast(`Daily Spin: ${summary}`);
+      openOrQueueRewardReveal({
+        id: `spin-${Date.now()}`,
+        category: 'spin',
+        title: 'Daily Spin Reward',
+        subtitle: res.segment?.label ?? 'Prize Wheel',
+        rarityLabel: res.alreadyOwnedFallback ? 'Bonus Coins' : 'Wheel Prize',
+        rewardLabel:
+          res.unlockedCategory === 'coins'
+            ? `+${res.coinsAwarded} Coins`
+            : res.unlockedItemName ?? res.segment?.label ?? 'Reward',
+        coinsAwarded: res.coinsAwarded > 0 ? res.coinsAwarded : undefined,
+        skipOpeningStage: true,
+      });
     },
-    [commitSaveData],
+    [commitSaveData, openOrQueueRewardReveal],
   );
 
   const handleOpenMysteryBox = useCallback(
     (boxId: string): MysteryBoxOpenResult => {
+      const targetBox = (saveDataRef.current.mysteryBoxes ?? []).find(
+        (b) => b.id === boxId,
+      );
       const res = openMysteryBox(saveDataRef.current, boxId);
       if (res.ok) {
         commitSaveData(() => res.save);
         soundManager.playVictory();
         if (res.reward) {
           setRewardsClaimToast(`Mystery Box Opened: ${res.reward.label}!`);
+          const tier = targetBox?.tier ?? 'normal';
+          openOrQueueRewardReveal({
+            id: `mbox-${boxId}-${Date.now()}`,
+            category: 'mystery-box',
+            entityKind: 'mystery-box',
+            tier,
+            title: `${tier.toUpperCase()} Mystery Box`,
+            subtitle: 'Mystery Box Reward',
+            rarityLabel: `${tier.toUpperCase()} TIER`,
+            rewardLabel: res.reward.label,
+            coinsAwarded:
+              res.reward.coinsAwarded > 0 ? res.reward.coinsAwarded : undefined,
+            skipOpeningStage: false,
+          });
         }
       } else {
         soundManager.playCollision();
       }
       return res;
     },
-    [commitSaveData],
+    [commitSaveData, openOrQueueRewardReveal],
   );
 
   const handleEquipOwnedCosmetic = useCallback(
@@ -2214,6 +3155,51 @@ export default function App() {
     }
   }, []);
 
+  const handleUpdateLimitedConfig = useCallback(
+    (patch: Partial<LimitedTimeConfig>) => {
+      setLimitedConfig((prev) => {
+        const next = { ...prev, ...patch };
+        limitedConfigRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleUpdateOpenWorldConfig = useCallback(
+    (patch: Partial<OpenWorldConfig>) => {
+      setOpenWorldConfig((prev) => {
+        const next = { ...prev, ...patch };
+        openWorldConfigRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleUpdateSnake3DConfig = useCallback(
+    (patch: Partial<Snake3DConfig>) => {
+      setSnake3dConfig((prev) => {
+        const next = { ...prev, ...patch };
+        snake3dConfigRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleModeSetupFocusChange = useCallback(
+    (row: number, actionCol?: 0 | 1) => {
+      modeSetupFocusRowRef.current = row;
+      setModeSetupFocusRow(row);
+      if (actionCol !== undefined) {
+        modeSetupActionColRef.current = actionCol;
+        setModeSetupActionCol(actionCol);
+      }
+    },
+    [],
+  );
+
   const activateMainMenuOption = useCallback(
     (id: MenuOption['id']) => {
       soundManager.playMenuSelect();
@@ -2221,9 +3207,10 @@ export default function App() {
         case 'play':
           requestStartSinglePlayer();
           break;
-        case 'multiplayer':
-          setMultiplayerSelectedIndex(0);
-          setGameState('multiplayer');
+        case 'playzone':
+          playzoneFocusRef.current = 0;
+          setPlayzoneFocusIndex(0);
+          setGameState('playzone');
           break;
         case 'wallet':
           walletSectionRef.current = 'skins';
@@ -2288,36 +3275,117 @@ export default function App() {
     [requestStartSinglePlayer, toggleFullscreen],
   );
 
+  const activatePlayzoneOption = useCallback((id: PlayzoneOptionId) => {
+    soundManager.playMenuSelect();
+    const save = saveDataRef.current;
+    const ownedEffectIds = new Set(
+      buildOwnedEffectOptions(save.ownedVisualEffects).map((o) => o.id),
+    );
+    switch (id) {
+      case 'multiplayer':
+        setMultiplayerSelectedIndex(0);
+        setGameState('multiplayer');
+        break;
+      case 'botsetup':
+        playzoneOriginRef.current = 'playzone';
+        setBotSetupFocusRow(0);
+        setGameState('botsetup');
+        break;
+      case 'openworld': {
+        setOpenWorldConfig((prev) => {
+          const next: OpenWorldConfig = {
+            ...prev,
+            skinId: save.ownedSkins.includes(prev.skinId)
+              ? prev.skinId
+              : (save.ownedSkins[0] ?? 'acid-arcade'),
+            backgroundId: save.ownedBackgrounds.includes(prev.backgroundId)
+              ? prev.backgroundId
+              : (save.ownedBackgrounds[0] ?? 'dotted-dark'),
+            effectId: ownedEffectIds.has(prev.effectId) ? prev.effectId : 'auto',
+            musicTrackId: save.ownedMusic.includes(prev.musicTrackId)
+              ? prev.musicTrackId
+              : (save.ownedMusic[0] ?? 'arcade-retro'),
+          };
+          openWorldConfigRef.current = next;
+          return next;
+        });
+        const owLayout = getModeSetupRowLayout('openworld');
+        modeSetupFocusRowRef.current = owLayout.actionsRow;
+        setModeSetupFocusRow(owLayout.actionsRow);
+        modeSetupActionColRef.current = 1;
+        setModeSetupActionCol(1);
+        setGameState('openworld_setup');
+        break;
+      }
+      case 'limited': {
+        setLimitedConfig((prev) => {
+          const next: LimitedTimeConfig = {
+            ...prev,
+            skinId: save.ownedSkins.includes(prev.skinId)
+              ? prev.skinId
+              : (save.ownedSkins[0] ?? 'acid-arcade'),
+            backgroundId: save.ownedBackgrounds.includes(prev.backgroundId)
+              ? prev.backgroundId
+              : (save.ownedBackgrounds[0] ?? 'dotted-dark'),
+            effectId: ownedEffectIds.has(prev.effectId) ? prev.effectId : 'auto',
+            musicTrackId: save.ownedMusic.includes(prev.musicTrackId)
+              ? prev.musicTrackId
+              : (save.ownedMusic[0] ?? 'arcade-retro'),
+          };
+          limitedConfigRef.current = next;
+          return next;
+        });
+        const limLayout = getModeSetupRowLayout('limited');
+        modeSetupFocusRowRef.current = limLayout.actionsRow;
+        setModeSetupFocusRow(limLayout.actionsRow);
+        modeSetupActionColRef.current = 1;
+        setModeSetupActionCol(1);
+        setGameState('limitedtime_setup');
+        break;
+      }
+      case '3d': {
+        setSnake3dConfig((prev) => {
+          const next: Snake3DConfig = {
+            ...prev,
+            skinId: save.ownedSkins.includes(prev.skinId)
+              ? prev.skinId
+              : (save.ownedSkins[0] ?? 'acid-arcade'),
+            backgroundId: save.ownedBackgrounds.includes(prev.backgroundId)
+              ? prev.backgroundId
+              : (save.ownedBackgrounds[0] ?? 'dotted-dark'),
+            effectId: ownedEffectIds.has(prev.effectId) ? prev.effectId : 'auto',
+            musicTrackId: save.ownedMusic.includes(prev.musicTrackId)
+              ? prev.musicTrackId
+              : (save.ownedMusic[0] ?? 'arcade-retro'),
+          };
+          snake3dConfigRef.current = next;
+          return next;
+        });
+        const d3Layout = getModeSetupRowLayout('3d');
+        modeSetupFocusRowRef.current = d3Layout.actionsRow;
+        setModeSetupFocusRow(d3Layout.actionsRow);
+        modeSetupActionColRef.current = 1;
+        setModeSetupActionCol(1);
+        setGameState('snake3d_setup');
+        break;
+      }
+      case 'back':
+        setGameState('title');
+        break;
+    }
+  }, []);
+
   const activateMultiplayerOption = useCallback(
     (id: MultiplayerOption['id']) => {
       soundManager.playMenuSelect();
       switch (id) {
-        case 'botsetup':
-          setBotSetupFocusRow(0);
-          setGameState('botsetup');
-          break;
         case 'room':
           roomFocusIndexRef.current = 0;
           setRoomFocusIndex(0);
           setGameState('room');
           break;
-        case 'levels': {
-          clearLockedLevelMessage();
-          let highestUnlocked = 1;
-          for (let lvl = TOTAL_LEVELS; lvl >= 1; lvl--) {
-            if (saveDataRef.current.levels[lvl]?.unlocked) {
-              highestUnlocked = lvl;
-              break;
-            }
-          }
-          const targetIdx = Math.max(0, highestUnlocked - 1);
-          levelSelectFocusIndexRef.current = targetIdx;
-          setLevelSelectFocusIndex(targetIdx);
-          setGameState('levels');
-          break;
-        }
         case 'back':
-          setGameState('title');
+          setGameState('playzone');
           break;
       }
     },
@@ -2343,9 +3411,21 @@ export default function App() {
       canvas.style.height = `${height}px`;
 
       const activeCols =
-        snakeStateRef.current?.cols ?? botMatchRef.current?.cols ?? null;
+        gameModeRef.current === 'limited'
+          ? (limitedMatchRef.current?.snake.cols ?? null)
+          : gameModeRef.current === 'single'
+            ? (snakeStateRef.current?.cols ?? null)
+            : gameModeRef.current === 'bots' || gameModeRef.current === 'level'
+              ? (botMatchRef.current?.cols ?? null)
+              : null;
       const activeRows =
-        snakeStateRef.current?.rows ?? botMatchRef.current?.rows ?? null;
+        gameModeRef.current === 'limited'
+          ? (limitedMatchRef.current?.snake.rows ?? null)
+          : gameModeRef.current === 'single'
+            ? (snakeStateRef.current?.rows ?? null)
+            : gameModeRef.current === 'bots' || gameModeRef.current === 'level'
+              ? (botMatchRef.current?.rows ?? null)
+              : null;
 
       if (
         activeCols &&
@@ -2387,8 +3467,11 @@ export default function App() {
   // Main 60 FPS requestAnimationFrame loop (mounted once, pauses when arena is frozen)
   useEffect(() => {
     let rafId = 0;
+    let modalTimerId = 0;
     let lastTime = performance.now();
     let lastModalCanvasDrawMs = 0;
+    const isSoftwareRenderer = detectSoftwareWebGL();
+    let lastOpenWorldPaintMs = 0;
 
     const frame = (now: number) => {
       rafId = 0;
@@ -2404,7 +3487,15 @@ export default function App() {
       const levelCfg =
         mode === 'level' ? activeLevelConfigRef.current : null;
       const effectiveSkinId =
-        levelCfg?.playerSkinId ?? currentSettings.selectedSkinId;
+        mode === 'level' && levelCfg
+          ? levelCfg.playerSkinId
+          : mode === 'limited'
+            ? limitedConfigRef.current.skinId
+            : mode === 'openworld'
+              ? openWorldConfigRef.current.skinId
+              : mode === '3d'
+                ? snake3dConfigRef.current.skinId
+                : currentSettings.selectedSkinId;
       const activeSkin = getSkinById(effectiveSkinId);
       const effectiveSpeedPreset: SpeedPreset = levelCfg
         ? levelSpeedToPresets(levelCfg.gameSpeed).speedPreset
@@ -2413,9 +3504,13 @@ export default function App() {
       // 1. Update decorative background snakes only in menu states (hidden during live Background Peek)
       const inMenuState =
         state === 'title' ||
+        state === 'playzone' ||
         state === 'multiplayer' ||
         state === 'room' ||
         state === 'botsetup' ||
+        state === 'limitedtime_setup' ||
+        state === 'openworld_setup' ||
+        state === 'snake3d_setup' ||
         state === 'levels' ||
         state === 'levelconfig' ||
         state === 'wallet' ||
@@ -2461,6 +3556,7 @@ export default function App() {
             }
             const nextResultState = pendingNextStateRef.current;
             gameStateRef.current = nextResultState;
+            syncCursorVisibility();
             setGameState(nextResultState);
           }
         }
@@ -2488,7 +3584,11 @@ export default function App() {
 
       // Exclusive Power Snake Abilities ONLY activate when the matching power snake is equipped and enabled in Settings
       const abilitiesAllowedInMode =
-        mode === 'single' || mode === 'bots' || mode === 'level';
+        mode === 'single' ||
+        mode === 'bots' ||
+        mode === 'level' ||
+        mode === 'limited' ||
+        mode === 'openworld';
       const playerAbilities: ActivePlayerAbilities =
         resolveEquippedSnakeAbilities({
           selectedSkinId: effectiveSkinId,
@@ -2497,10 +3597,17 @@ export default function App() {
           abilitiesAllowedInMode,
         });
 
+      const isRewardRevealBlocking = cinematicRewardModalRef.current !== null;
+
       if (mode === 'single') {
         const snake = snakeStateRef.current;
 
-        if (state === 'playing' && snake && snake.alive) {
+        if (
+          state === 'playing' &&
+          !isRewardRevealBlocking &&
+          snake &&
+          snake.alive
+        ) {
           // Advance power-ups, magnet pull, and wild rat timers continuously
           const fxRes = stepSinglePlayerEffects(
             snakeStateRef.current!,
@@ -2515,6 +3622,10 @@ export default function App() {
           }
           if (fxRes.magnetAteFoodPoint) {
             soundManager.playEat();
+            recordPlayerFoodEatenForRun(
+              fxRes.magnetAteFoodCount > 0 ? fxRes.magnetAteFoodCount : 1,
+            );
+            awardInMatchGameplayCoins(5);
             eatEffectAgeRef.current = 0;
             if (currentSettings.vfx.eatParticles) {
               const burstCount = Math.max(
@@ -2539,12 +3650,17 @@ export default function App() {
                   Math.random,
                   undefined,
                   fxRes.magnetAteFoodKind ?? undefined,
+                  currentSettings.vfx.eatParticleStyle &&
+                    currentSettings.vfx.eatParticleStyle !== 'auto'
+                    ? currentSettings.vfx.eatParticleStyle
+                    : undefined,
                 );
               }
             }
           }
           if (fxRes.caughtRatPoint) {
             soundManager.playRatCatch();
+            awardInMatchGameplayCoins(25);
             if (currentSettings.vfx.eatParticles) {
               spawnEatBurst(
                 particlePoolRef.current,
@@ -2665,6 +3781,7 @@ export default function App() {
 
             if (tickRes.caughtRat) {
               soundManager.playRatCatch();
+              awardInMatchGameplayCoins(25);
               if (currentSettings.vfx.eatParticles && tickRes.caughtRatPoint) {
                 spawnEatBurst(
                   particlePoolRef.current,
@@ -2696,6 +3813,8 @@ export default function App() {
 
             if (nextSnake.justAte) {
               soundManager.playEat();
+              recordPlayerFoodEatenForRun(1);
+              awardInMatchGameplayCoins(5);
               soundManager.setScoreIntensity(nextSnake.score);
               eatEffectAgeRef.current = 0;
               if (currentSettings.vfx.eatParticles && nextSnake.lastEatPoint) {
@@ -2847,6 +3966,7 @@ export default function App() {
                     : null,
                 },
               });
+              gameOverSelectedRef.current = 0;
               setGameOverSelectedIndex(0);
               gameStateRef.current = 'dying';
               setGameState('dying');
@@ -2855,6 +3975,29 @@ export default function App() {
           }
 
           if (snakeStateRef.current?.alive) {
+            const curSingle = snakeStateRef.current;
+            const remainingCollectibles = stepAndCollectWorldRewardsForMode({
+              cols: curSingle.cols,
+              rows: curSingle.rows,
+              items: curSingle.worldCollectibles,
+              occupiedPoints: [
+                ...curSingle.segments,
+                ...(curSingle.foods ?? [curSingle.food]),
+              ],
+              playerHead: curSingle.segments[0] ?? null,
+              dtMs,
+              magnetActive:
+                Boolean(playerAbilities.infiniteMagnet) ||
+                (curSingle.magnetRemainingMs ?? 0) > 0,
+              toroidal: true,
+              spawnParticles: currentSettings.vfx.eatParticles,
+            });
+            if (remainingCollectibles !== curSingle.worldCollectibles) {
+              snakeStateRef.current = {
+                ...curSingle,
+                worldCollectibles: remainingCollectibles,
+              };
+            }
             syncPowerUpHud(snakeStateRef.current);
             syncAbilityHud(playerAbilities, snakeStateRef.current);
           }
@@ -2875,12 +4018,687 @@ export default function App() {
           syncPowerUpHud(snake);
           syncAbilityHud(playerAbilities, snake);
         }
+      } else if (mode === 'limited') {
+        const lim = limitedMatchRef.current;
+        if (
+          state === 'playing' &&
+          !isRewardRevealBlocking &&
+          lim &&
+          lim.status === 'playing'
+        ) {
+          if (eatEffectAgeRef.current !== null) {
+            eatEffectAgeRef.current += dtSec;
+            if (eatEffectAgeRef.current > 0.4) {
+              eatEffectAgeRef.current = null;
+            }
+          }
+          stepParticlePool(particlePoolRef.current, dtSec);
+
+          const limRes = stepLimitedTimeMatch(
+            lim,
+            dtMs,
+            effectiveSpeedPreset,
+            Math.random,
+            playerAbilities,
+          );
+          let nextLim = limRes.state;
+          limitedMatchRef.current = nextLim;
+
+          if (limRes.ratSpawned) soundManager.playRatSpawn();
+          if (limRes.eternalShieldTriggered) soundManager.playShieldPickup();
+          if (limRes.collectedPowerUp === 'magnet') soundManager.playMagnetPickup();
+          else if (limRes.collectedPowerUp === 'shield') soundManager.playShieldPickup();
+          else if (limRes.collectedPowerUp === 'speed') soundManager.playSpeedPickup();
+
+          if (limRes.caughtRatPoint) {
+            soundManager.playRatCatch();
+            awardInMatchGameplayCoins(25);
+            if (currentSettings.vfx.eatParticles) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                limRes.caughtRatPoint.x,
+                limRes.caughtRatPoint.y,
+                16,
+                Math.random,
+                '#FFFFFF',
+              );
+            }
+          }
+          if (limRes.ateFoodPoints.length > 0) {
+            soundManager.playEat();
+            recordPlayerFoodEatenForRun(limRes.ateFoodPoints.length);
+            awardInMatchGameplayCoins(5 * limRes.ateFoodPoints.length);
+            soundManager.setScoreIntensity(nextLim.snake.score);
+            eatEffectAgeRef.current = 0;
+            if (currentSettings.vfx.eatParticles) {
+              const forcedEffect =
+                limitedConfigRef.current.effectId &&
+                limitedConfigRef.current.effectId !== 'auto'
+                  ? limitedConfigRef.current.effectId
+                  : undefined;
+              for (const pt of limRes.ateFoodPoints) {
+                if (playerAbilities.tripleFruit) {
+                  spawnTripleFruitBurst(
+                    particlePoolRef.current,
+                    pt.x,
+                    pt.y,
+                    18,
+                    Math.random,
+                    pt.foodKind,
+                  );
+                } else {
+                  spawnEatBurst(
+                    particlePoolRef.current,
+                    pt.x,
+                    pt.y,
+                    12,
+                    Math.random,
+                    undefined,
+                    pt.foodKind,
+                    forcedEffect,
+                  );
+                }
+              }
+            }
+          }
+
+          const displayBucket =
+            nextLim.remainingMs < 10_000
+              ? Math.floor(nextLim.remainingMs / 100)
+              : Math.ceil(nextLim.remainingMs / 1000);
+          const stamp = limitedHudStampRef.current;
+          if (
+            limRes.hudChanged ||
+            stamp.score !== nextLim.snake.score ||
+            stamp.foodCollected !== nextLim.foodCollected ||
+            stamp.displayBucket !== displayBucket
+          ) {
+            limitedHudStampRef.current = {
+              score: nextLim.snake.score,
+              foodCollected: nextLim.foodCollected,
+              foodGoal: nextLim.foodGoal,
+              displayBucket,
+            };
+            setScore(nextLim.snake.score);
+            setLimitedHud({
+              score: nextLim.snake.score,
+              foodCollected: nextLim.foodCollected,
+              foodGoal: nextLim.foodGoal,
+              remainingMs: nextLim.remainingMs,
+            });
+          }
+
+          if (nextLim.status === 'won' || nextLim.status === 'timeout') {
+            soundManager.fadeOutMusic();
+            if (nextLim.status === 'won') soundManager.playVictory();
+            else soundManager.playGameOver();
+            syncPowerUpHud(null);
+            syncAbilityHud(null, null);
+            setRunSummary({
+              mode: 'limited',
+              score: nextLim.snake.score,
+              bestScore: highScoreRef.current,
+              isNewRecord: false,
+              length: nextLim.snake.segments.length,
+              skinId: effectiveSkinId,
+              outcome: nextLim.status === 'won' ? 'won' : 'lost',
+              foodCollected: nextLim.foodCollected,
+              foodGoal: nextLim.foodGoal,
+              elapsedMs: nextLim.elapsedMs,
+              timeLimitMs: nextLim.timeLimitMs,
+              timeoutLost: nextLim.status === 'timeout',
+            });
+            gameOverSelectedRef.current = 0;
+            setGameOverSelectedIndex(0);
+            gameStateRef.current = 'gameover';
+            syncCursorVisibility();
+            setGameState('gameover');
+          } else if (nextLim.status === 'died') {
+            soundManager.playCollision();
+            soundManager.fadeOutMusic();
+            syncPowerUpHud(null);
+            syncAbilityHud(null, null);
+            deathAgeRef.current = 0;
+            pendingOutcomeRef.current = 'lost';
+            pendingNextStateRef.current = 'gameover';
+            const head = nextLim.snake.segments[0];
+            if (currentSettings.vfx.collisionImpact && head) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                head.x,
+                head.y,
+                16,
+                Math.random,
+                activeSkin.accentColor,
+              );
+            }
+            setRunSummary({
+              mode: 'limited',
+              score: nextLim.snake.score,
+              bestScore: highScoreRef.current,
+              isNewRecord: false,
+              length: nextLim.snake.segments.length,
+              skinId: effectiveSkinId,
+              outcome: 'lost',
+              foodCollected: nextLim.foodCollected,
+              foodGoal: nextLim.foodGoal,
+              elapsedMs: nextLim.elapsedMs,
+              timeLimitMs: nextLim.timeLimitMs,
+              timeoutLost: false,
+              arenaSnapshot: {
+                cols: nextLim.snake.cols,
+                rows: nextLim.snake.rows,
+                snakes: [
+                  {
+                    segments: nextLim.snake.segments.map((pt) => ({ ...pt })),
+                    direction: nextLim.snake.direction,
+                    skinId: effectiveSkinId,
+                    alive: false,
+                    isPlayer: true,
+                  },
+                ],
+                foods: (nextLim.snake.foods ?? []).map((f) => ({
+                  x: f.x,
+                  y: f.y,
+                  foodKind: f.foodKind,
+                  color: NATURAL_FOOD_COLOR,
+                  highlightColor: NATURAL_FOOD_HIGHLIGHT,
+                })),
+                powerUps: (nextLim.snake.powerUps ?? []).map((p) => ({
+                  kind: p.kind,
+                  x: p.x,
+                  y: p.y,
+                })),
+                rat: nextLim.snake.rat
+                  ? {
+                      x: nextLim.snake.rat.x,
+                      y: nextLim.snake.rat.y,
+                      direction: nextLim.snake.rat.direction,
+                    }
+                  : null,
+              },
+            });
+            gameOverSelectedRef.current = 0;
+            setGameOverSelectedIndex(0);
+            gameStateRef.current = 'dying';
+            setGameState('dying');
+          } else {
+            const limSnake = nextLim.snake;
+            const remainingCollectibles = stepAndCollectWorldRewardsForMode({
+              cols: limSnake.cols,
+              rows: limSnake.rows,
+              items: limSnake.worldCollectibles,
+              occupiedPoints: [
+                ...limSnake.segments,
+                ...(limSnake.foods ?? [limSnake.food]),
+              ],
+              playerHead: limSnake.segments[0] ?? null,
+              dtMs,
+              magnetActive:
+                Boolean(playerAbilities.infiniteMagnet) ||
+                (limSnake.magnetRemainingMs ?? 0) > 0,
+              toroidal: true,
+              spawnParticles: currentSettings.vfx.eatParticles,
+            });
+            if (remainingCollectibles !== limSnake.worldCollectibles) {
+              nextLim = {
+                ...nextLim,
+                snake: {
+                  ...limSnake,
+                  worldCollectibles: remainingCollectibles,
+                },
+              };
+              limitedMatchRef.current = nextLim;
+            }
+            syncPowerUpHud(nextLim.snake);
+            syncAbilityHud(playerAbilities, nextLim.snake);
+          }
+
+          const latestLimInterval = getEffectiveIntervalMs(
+            getTickIntervalMs(nextLim.snake.score, effectiveSpeedPreset),
+            nextLim.snake,
+          );
+          tickProgress = Math.min(1, nextLim.tickAccumulatorMs / latestLimInterval);
+        } else if (state === 'paused' && lim) {
+          const intervalMs = getEffectiveIntervalMs(
+            getTickIntervalMs(lim.snake.score, effectiveSpeedPreset),
+            lim.snake,
+          );
+          tickProgress = Math.min(1, lim.tickAccumulatorMs / intervalMs);
+          syncPowerUpHud(lim.snake);
+          syncAbilityHud(playerAbilities, lim.snake);
+        }
+      } else if (mode === 'openworld') {
+        const ow = openWorldMatchRef.current;
+        if (
+          state === 'playing' &&
+          !isRewardRevealBlocking &&
+          ow &&
+          ow.status === 'playing'
+        ) {
+          stepParticlePool(particlePoolRef.current, dtSec);
+          const owRes = stepOpenWorldMatch(
+            ow,
+            dtMs,
+            effectiveSpeedPreset,
+            Math.random,
+            playerAbilities,
+          );
+          let nextOw = owRes.state;
+          openWorldMatchRef.current = nextOw;
+
+          let owPlayerEatCount = 0;
+          for (const ev of owRes.eatEvents) {
+            if (ev.isPlayer) {
+              owPlayerEatCount += 1;
+              soundManager.playEat();
+              soundManager.setScoreIntensity(nextOw.snakes[0]?.score ?? 0);
+              if (currentSettings.vfx.eatParticles) {
+                const forcedEffect =
+                  openWorldConfigRef.current.effectId &&
+                  openWorldConfigRef.current.effectId !== 'auto'
+                    ? openWorldConfigRef.current.effectId
+                    : undefined;
+                spawnEatBurst(
+                  particlePoolRef.current,
+                  ev.x,
+                  ev.y,
+                  10,
+                  Math.random,
+                  undefined,
+                  ev.foodKind,
+                  forcedEffect,
+                );
+              }
+            }
+          }
+          if (owPlayerEatCount > 0) {
+            recordPlayerFoodEatenForRun(owPlayerEatCount);
+            awardInMatchGameplayCoins(5 * owPlayerEatCount);
+          }
+          for (const pev of owRes.powerUpEvents) {
+            if (pev.isPlayer) {
+              if (pev.kind === 'magnet') soundManager.playMagnetPickup();
+              else if (pev.kind === 'speed') soundManager.playSpeedPickup();
+              else soundManager.playShieldPickup();
+            }
+          }
+          if (owRes.ratSpawnedMilestone !== null) {
+            soundManager.playRatSpawn();
+          }
+          if (owRes.ratCaughtEvent) {
+            if (owRes.ratCaughtEvent.isPlayer) {
+              soundManager.playRatCatch();
+              awardInMatchGameplayCoins(25);
+            }
+            if (currentSettings.vfx.eatParticles) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                owRes.ratCaughtEvent.x,
+                owRes.ratCaughtEvent.y,
+                16,
+                Math.random,
+                '#FFFFFF',
+              );
+            }
+          }
+
+          if (
+            owRes.hudChanged ||
+            nextOw.status !== 'playing' ||
+            now - lastOpenWorldHudSyncRef.current >= 250
+          ) {
+            lastOpenWorldHudSyncRef.current = now;
+            setScore(nextOw.snakes[0]?.score ?? 0);
+            setOpenWorldHud(buildOpenWorldHudSnapshot(nextOw));
+          }
+
+          if (nextOw.status === 'player_won') {
+            const prevAchievements = saveDataRef.current.achievements;
+            const rewardRes = awardOpenWorldVictory(
+              saveDataRef.current,
+              nextOw.matchId,
+              Date.now(),
+            );
+            if (rewardRes.ok) {
+              commitSaveData(() => rewardRes.save);
+              const newlyUnlocked = (
+                Object.keys(rewardRes.save.achievements) as AchievementId[]
+              ).filter(
+                (id) =>
+                  rewardRes.save.achievements[id]?.unlocked &&
+                  !prevAchievements[id]?.unlocked,
+              );
+              if (newlyUnlocked.length > 0) {
+                showUnlockedAchievementToasts(newlyUnlocked);
+              }
+            }
+            soundManager.fadeOutMusic();
+            soundManager.playVictory();
+            syncPowerUpHud(null);
+            syncAbilityHud(null, null);
+            const p = nextOw.snakes[0];
+            setRunSummary({
+              mode: 'openworld',
+              score: p?.score ?? 0,
+              bestScore: highScoreRef.current,
+              isNewRecord: false,
+              length: p?.segments.length ?? 0,
+              skinId: effectiveSkinId,
+              outcome: 'won',
+              botsEliminated: nextOw.botsEliminated,
+              totalBots: nextOw.botCount,
+              elapsedMs: nextOw.elapsedMs,
+              coinsAwarded: rewardRes.amountAwarded || OPEN_WORLD_VICTORY_COINS,
+            });
+            gameStateRef.current = 'gameover';
+            syncCursorVisibility();
+            setGameState('gameover');
+          } else if (nextOw.status === 'player_lost') {
+            soundManager.playCollision();
+            soundManager.fadeOutMusic();
+            syncPowerUpHud(null);
+            syncAbilityHud(null, null);
+            deathAgeRef.current = 0;
+            pendingOutcomeRef.current = 'lost';
+            pendingNextStateRef.current = 'gameover';
+            const p = nextOw.snakes[0];
+            const pHead = p?.segments[0];
+            const playerElim = owRes.eliminations.find(
+              (ev) => ev.victimId === 'player',
+            );
+            const owDeathReason: RunSummary['deathReason'] = playerElim
+              ? playerElim.hitBoundary
+                ? 'boundary'
+                : playerElim.isSelfCollision
+                  ? 'self'
+                  : 'collision'
+              : 'collision';
+            if (currentSettings.vfx.collisionImpact && pHead) {
+              spawnEatBurst(
+                particlePoolRef.current,
+                pHead.x,
+                pHead.y,
+                18,
+                Math.random,
+                activeSkin.accentColor,
+              );
+            }
+            const viewSpan = 16;
+            const originX = pHead
+              ? Math.max(0, Math.min(nextOw.cols - viewSpan * 2, pHead.x - viewSpan))
+              : 0;
+            const originY = pHead
+              ? Math.max(0, Math.min(nextOw.rows - viewSpan * 2, pHead.y - viewSpan))
+              : 0;
+            const snapshotSnakes = nextOw.snakes
+              .filter((s) => {
+                if (!s.isBot) return true;
+                if (!s.alive) return false;
+                return s.segments.some(
+                  (pt) =>
+                    pt.x >= originX &&
+                    pt.x < originX + viewSpan * 2 &&
+                    pt.y >= originY &&
+                    pt.y < originY + viewSpan * 2,
+                );
+              })
+              .slice(0, 6)
+              .map((s) => ({
+                segments: s.segments.map((pt) => ({
+                  x: pt.x - originX,
+                  y: pt.y - originY,
+                })),
+                direction: s.direction,
+                skinId: s.isBot ? s.skinId : effectiveSkinId,
+                alive: s.alive,
+                isPlayer: !s.isBot,
+              }));
+            setRunSummary({
+              mode: 'openworld',
+              score: p?.score ?? 0,
+              bestScore: highScoreRef.current,
+              isNewRecord: false,
+              length: p?.segments.length ?? 0,
+              skinId: effectiveSkinId,
+              outcome: 'lost',
+              botsEliminated: nextOw.botsEliminated,
+              totalBots: nextOw.botCount,
+              elapsedMs: nextOw.elapsedMs,
+              deathReason: owDeathReason,
+              killerName: playerElim?.killerName ?? null,
+              arenaSnapshot: {
+                cols: viewSpan * 2,
+                rows: viewSpan * 2,
+                snakes: snapshotSnakes,
+                foods: nextOw.foods
+                  .filter(
+                    (f) =>
+                      f.x >= originX &&
+                      f.x < originX + viewSpan * 2 &&
+                      f.y >= originY &&
+                      f.y < originY + viewSpan * 2,
+                  )
+                  .slice(0, 24)
+                  .map((f) => ({
+                    x: f.x - originX,
+                    y: f.y - originY,
+                    foodKind: f.foodKind,
+                    color: NATURAL_FOOD_COLOR,
+                    highlightColor: NATURAL_FOOD_HIGHLIGHT,
+                  })),
+              },
+            });
+            gameOverSelectedRef.current = 0;
+            setGameOverSelectedIndex(0);
+            gameStateRef.current = 'dying';
+            setGameState('dying');
+          } else {
+            const owPlayer = nextOw.snakes[0];
+            if (owPlayer?.alive) {
+              const remainingCollectibles = stepAndCollectWorldRewardsForMode({
+                cols: nextOw.cols,
+                rows: nextOw.rows,
+                items: nextOw.worldCollectibles,
+                occupiedPoints: nextOw.snakes
+                  .filter((s) => s.alive)
+                  .flatMap((s) => s.segments),
+                playerHead: owPlayer.segments[0] ?? null,
+                dtMs,
+                magnetActive:
+                  Boolean(playerAbilities.infiniteMagnet) ||
+                  (owPlayer.magnetRemainingMs ?? 0) > 0,
+                toroidal: false,
+                spawnParticles: currentSettings.vfx.eatParticles,
+              });
+              if (remainingCollectibles !== nextOw.worldCollectibles) {
+                nextOw = {
+                  ...nextOw,
+                  worldCollectibles: remainingCollectibles,
+                };
+                openWorldMatchRef.current = nextOw;
+              }
+            }
+            syncPowerUpHud(nextOw.snakes[0]);
+            syncAbilityHud(playerAbilities, nextOw.snakes[0]);
+          }
+        } else if (state === 'paused' && ow) {
+          syncPowerUpHud(ow.snakes[0]);
+          syncAbilityHud(playerAbilities, ow.snakes[0]);
+        }
+      } else if (mode === '3d') {
+        const s3d = snake3dStateRef.current;
+        if (
+          state === 'playing' &&
+          !isRewardRevealBlocking &&
+          s3d &&
+          s3d.status === 'playing'
+        ) {
+          const s3Res = stepSnake3DState(s3d, dtMs, Math.random);
+          let next3d = s3Res.state;
+          if (s3Res.playerAte.length > 0) {
+            soundManager.playEat();
+            recordPlayerFoodEatenForRun(s3Res.playerAte.length);
+            awardInMatchGameplayCoins(5 * s3Res.playerAte.length);
+          }
+          if (s3Res.playerPickedPowerUp) {
+            if (s3Res.playerPickedPowerUp === 'magnet') {
+              soundManager.playMagnetPickup();
+            } else if (s3Res.playerPickedPowerUp === 'speed') {
+              soundManager.playSpeedPickup();
+            } else {
+              soundManager.playShieldPickup();
+            }
+          }
+          if (s3Res.playerKilledBot) {
+            soundManager.playVictory();
+            awardInMatchGameplayCoins(10);
+          }
+          if (s3Res.playerDied) {
+            soundManager.playCollision();
+          }
+
+          if (
+            next3d.status === 'playing' &&
+            next3d.introPhase === 'active' &&
+            next3d.snakes[0]?.alive
+          ) {
+            const p3d = next3d.snakes[0];
+            const remainingCollectibles = stepAndCollectWorldRewardsForMode({
+              cols: next3d.gridSize,
+              rows: next3d.gridSize,
+              items: next3d.worldCollectibles,
+              occupiedPoints: [
+                ...next3d.snakes
+                  .filter((s) => s.alive)
+                  .flatMap((s) => s.segments),
+                ...next3d.fruits.map((f) => ({ x: f.x, y: f.z })),
+              ],
+              playerHead: p3d.segments[0] ?? null,
+              dtMs,
+              magnetActive: p3d.magnetMs > 0,
+              toroidal: false,
+              spawnParticles: false,
+            });
+            if (remainingCollectibles !== next3d.worldCollectibles) {
+              next3d = {
+                ...next3d,
+                worldCollectibles: remainingCollectibles,
+              };
+            }
+          }
+
+          snake3dStateRef.current = next3d;
+          if (
+            s3Res.hudChanged ||
+            next3d.status === 'gameover' ||
+            now - lastSnake3dHudSyncRef.current >= 120
+          ) {
+            lastSnake3dHudSyncRef.current = now;
+            setSnake3dHud(next3d);
+          }
+          if (next3d.status === 'gameover') {
+            soundManager.fadeOutMusic();
+            deathAgeRef.current = 0;
+            pendingOutcomeRef.current = 'lost';
+            pendingNextStateRef.current = 'gameover';
+            const p = next3d.snakes[0];
+            const pHead = p?.segments[0];
+            const viewSpan = 16;
+            const originX = pHead
+              ? Math.max(0, Math.min(next3d.gridSize - viewSpan * 2, pHead.x - viewSpan))
+              : 0;
+            const originY = pHead
+              ? Math.max(0, Math.min(next3d.gridSize - viewSpan * 2, pHead.y - viewSpan))
+              : 0;
+            const snapshotSnakes = next3d.snakes
+              .filter((s) => {
+                if (!s.isBot) return true;
+                if (!s.alive) return false;
+                return s.segments.some(
+                  (pt) =>
+                    pt.x >= originX &&
+                    pt.x < originX + viewSpan * 2 &&
+                    pt.y >= originY &&
+                    pt.y < originY + viewSpan * 2,
+                );
+              })
+              .slice(0, 6)
+              .map((s) => ({
+                segments: s.segments.map((pt) => ({
+                  x: pt.x - originX,
+                  y: pt.y - originY,
+                })),
+                direction: s.direction,
+                skinId: s.skinId ?? effectiveSkinId,
+                alive: s.alive,
+                isPlayer: !s.isBot,
+              }));
+            const standings = [...next3d.snakes]
+              .sort((a, b) => {
+                if (a.alive !== b.alive) return a.alive ? -1 : 1;
+                return b.score - a.score;
+              })
+              .map((entry) => ({
+                id: entry.id,
+                name: entry.name,
+                color: entry.color,
+                skinId: entry.skinId ?? effectiveSkinId,
+                score: entry.score,
+                alive: entry.alive,
+                isBot: entry.isBot,
+              }));
+            setRunSummary({
+              mode: '3d',
+              score: p?.score ?? 0,
+              bestScore: highScoreRef.current,
+              isNewRecord: false,
+              length: p?.segments.length ?? 0,
+              skinId: effectiveSkinId,
+              outcome: 'lost',
+              kills: next3d.kills,
+              elapsedMs: next3d.elapsedMs,
+              deathReason: next3d.deathReason ?? null,
+              killerName: next3d.killerName ?? null,
+              standings,
+              arenaSnapshot: {
+                cols: viewSpan * 2,
+                rows: viewSpan * 2,
+                snakes: snapshotSnakes,
+                foods: next3d.fruits
+                  .filter(
+                    (f) =>
+                      f.x >= originX &&
+                      f.x < originX + viewSpan * 2 &&
+                      f.z >= originY &&
+                      f.z < originY + viewSpan * 2,
+                  )
+                  .slice(0, 24)
+                  .map((f) => ({
+                    x: f.x - originX,
+                    y: f.z - originY,
+                    color: NATURAL_FOOD_COLOR,
+                    highlightColor: NATURAL_FOOD_HIGHLIGHT,
+                  })),
+              },
+            });
+            gameOverSelectedRef.current = 0;
+            setGameOverSelectedIndex(0);
+            gameStateRef.current = 'dying';
+            setGameState('dying');
+          }
+        }
       } else {
         // Bot Match & Level Mode
         const match = botMatchRef.current;
         const botBaseIntervalMs = getTickIntervalMs(0, effectiveSpeedPreset);
 
-        if (state === 'playing' && match && match.status === 'playing') {
+        if (
+          state === 'playing' &&
+          !isRewardRevealBlocking &&
+          match &&
+          match.status === 'playing'
+        ) {
           const prevAliveMap = new Map(match.snakes.map((s) => [s.id, s.alive]));
           const playerScore = match.snakes[0]?.score ?? 0;
           const playerIntervalMs = getTickIntervalMs(
@@ -2915,8 +4733,10 @@ export default function App() {
             }
           }
 
+          let botsPlayerDirectEatCount = 0;
           for (const ev of result.eatEvents) {
             if (ev.isPlayer) {
+              botsPlayerDirectEatCount += 1;
               soundManager.playEat();
               soundManager.setScoreIntensity(ev.playerScore);
               setScore(ev.playerScore);
@@ -3060,6 +4880,16 @@ export default function App() {
 
           matchRatsCaughtRef.current += playerRatsDelta;
           matchBotsEliminatedRef.current += playerKillVictimIds.length;
+          if (botsPlayerDirectEatCount > 0) {
+            recordPlayerFoodEatenForRun(botsPlayerDirectEatCount);
+          }
+          const matchGameplayCoinsDelta =
+            playerFoodsDelta * 5 +
+            playerRatsDelta * 25 +
+            playerKillVictimIds.length * 10;
+          if (matchGameplayCoinsDelta > 0) {
+            awardInMatchGameplayCoins(matchGameplayCoinsDelta);
+          }
 
           const nextSegs = Math.max(
             prevStats.maxSegments,
@@ -3335,11 +5165,41 @@ export default function App() {
               },
               standings: sortedStandings,
             });
+            gameOverSelectedRef.current = 0;
+            levelVictoryFocusIndexRef.current = 0;
             setGameOverSelectedIndex(0);
             setLevelVictoryFocusIndex(0);
             gameStateRef.current = 'dying';
             setGameState('dying');
           } else {
+            const pMatch = nextMatch.snakes[0];
+            if (pMatch?.alive) {
+              const remainingCollectibles = stepAndCollectWorldRewardsForMode({
+                cols: nextMatch.cols,
+                rows: nextMatch.rows,
+                items: nextMatch.worldCollectibles,
+                occupiedPoints: [
+                  ...nextMatch.snakes
+                    .filter((s) => s.alive)
+                    .flatMap((s) => s.segments),
+                  ...nextMatch.foods,
+                ],
+                playerHead: pMatch.segments[0] ?? null,
+                dtMs,
+                magnetActive:
+                  Boolean(playerAbilities.infiniteMagnet) ||
+                  (pMatch.magnetRemainingMs ?? 0) > 0,
+                toroidal: true,
+                spawnParticles: currentSettings.vfx.eatParticles,
+              });
+              if (remainingCollectibles !== nextMatch.worldCollectibles) {
+                nextMatch = {
+                  ...nextMatch,
+                  worldCollectibles: remainingCollectibles,
+                };
+                botMatchRef.current = nextMatch;
+              }
+            }
             syncPowerUpHud(nextMatch.snakes[0]);
             syncAbilityHud(playerAbilities, nextMatch.snakes[0]);
           }
@@ -3382,7 +5242,21 @@ export default function App() {
         }
       }
 
-      // 3. Render Canvas
+      // 3. Render Canvas (skip 2D canvas draws while 3D WebGL arena is live)
+      const is3dLive =
+        mode === '3d' &&
+        (state === 'playing' ||
+          state === 'paused' ||
+          state === 'dying' ||
+          state === 'gameover');
+
+      if (is3dLive) {
+        if (state === 'playing' || state === 'dying') {
+          rafId = requestAnimationFrame(frame);
+        }
+        return;
+      }
+
       const activeBackgroundId =
         state === 'customizations' &&
         customizationCategoryRef.current === 'backgrounds'
@@ -3393,7 +5267,11 @@ export default function App() {
               currentSettings.selectedBackgroundId)
             : levelCfg
               ? levelCfg.backgroundId
-              : currentSettings.selectedBackgroundId;
+              : mode === 'limited'
+                ? limitedConfigRef.current.backgroundId
+                : mode === 'openworld'
+                  ? openWorldConfigRef.current.backgroundId
+                  : currentSettings.selectedBackgroundId;
 
       const isFrozenOverlay =
         (state === 'paused' ||
@@ -3402,10 +5280,14 @@ export default function App() {
         bgOpacityRef.current <= 0.01 &&
         !ANIMATED_BACKGROUND_IDS.has(activeBackgroundId);
       const frozenKey = isFrozenOverlay
-        ? `${state}:${mode}:${width}x${height}:${effectiveSkinId}:${activeBackgroundId}:${snakeStateRef.current?.score ?? botMatchRef.current?.snakes[0]?.score ?? 0}`
+        ? `${state}:${mode}:${width}x${height}:${effectiveSkinId}:${activeBackgroundId}:${snakeStateRef.current?.score ?? botMatchRef.current?.snakes[0]?.score ?? limitedMatchRef.current?.snake.score ?? openWorldMatchRef.current?.snakes[0]?.score ?? 0}`
         : '';
 
       const isModalOverlayState =
+        state === 'playzone' ||
+        state === 'limitedtime_setup' ||
+        state === 'openworld_setup' ||
+        state === 'snake3d_setup' ||
         state === 'wallet' ||
         state === 'levels' ||
         state === 'levelconfig' ||
@@ -3429,12 +5311,26 @@ export default function App() {
         return;
       }
       if (shouldSkipModalRepaint) {
-        rafId = requestAnimationFrame(frame);
+        scheduleModalNext();
         return;
       }
       lastFrozenDrawKeyRef.current = isModalOverlayState ? modalRedrawKey : frozenKey;
       if (isModalOverlayState) {
         lastModalCanvasDrawMs = now;
+      }
+
+      if (mode !== 'openworld' || (state !== 'playing' && state !== 'dying')) {
+        lastOpenWorldPaintMs = 0;
+      } else if (
+        isSoftwareRenderer &&
+        lastOpenWorldPaintMs > 0 &&
+        now - lastOpenWorldPaintMs < 180
+      ) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
+      if (mode === 'openworld' && (state === 'playing' || state === 'dying')) {
+        lastOpenWorldPaintMs = now;
       }
 
       const canvas = canvasRef.current;
@@ -3451,65 +5347,154 @@ export default function App() {
             state === 'dying' ||
             state === 'gameover' ||
             state === 'levelvictory';
-          drawBackgroundTheme(
-            ctx,
-            width,
-            height,
-            gridRef.current,
-            isGameActive,
-            activeBackgroundId,
-            now / 1000,
-          );
 
-          if (bgOpacityRef.current > 0.01) {
-            drawBackgroundSnakes(
+          if (mode === 'openworld' && isGameActive && openWorldMatchRef.current) {
+            drawOpenWorldArena(
               ctx,
-              bgSnakesRef.current,
+              openWorldMatchRef.current,
+              openWorldCamRef.current,
               width,
               height,
-              bgOpacityRef.current,
-              activeBackgroundId === 'shadow-veil',
+              state === 'playing' ? dtSec : 0,
+              now / 1000,
+              effectiveSpeedPreset,
+              particlePoolRef.current,
+              deathAgeRef.current,
+              currentSettings.vfx,
+              Boolean(playerAbilities.eternalShield),
+              Boolean(playerAbilities.infiniteShield),
+              Boolean(playerAbilities.infiniteMagnet),
+              activeBackgroundId,
             );
-          }
+            const mmCanvas = openWorldMinimapCanvasRef.current;
+            if (mmCanvas) {
+              const owState = openWorldMatchRef.current;
+              const mmCssSize = 140;
+              const mmDpr = Math.min(window.devicePixelRatio || 1, 2);
+              const targetPx = Math.round(mmCssSize * mmDpr);
+              if (mmCanvas.width !== targetPx || mmCanvas.height !== targetPx) {
+                mmCanvas.width = targetPx;
+                mmCanvas.height = targetPx;
+              }
+              const mmCtx = mmCanvas.getContext('2d');
+              if (mmCtx) {
+                const baseMs =
+                  effectiveSpeedPreset === 'relaxed'
+                    ? 155
+                    : effectiveSpeedPreset === 'fast'
+                      ? 102
+                      : 125;
+                const radarActors: RadarMinimapActor[] = [];
+                for (let i = 0; i < owState.snakes.length; i++) {
+                  const s = owState.snakes[i];
+                  const head = s.segments[0];
+                  if (!head) continue;
+                  const intervalMs = getEffectiveIntervalMs(baseMs, s);
+                  const pt =
+                    currentSettings.vfx.smoothMovement && s.alive
+                      ? Math.max(0, Math.min(1, s.moveAccumulatorMs / Math.max(1, intervalMs)))
+                      : 1;
+                  const prevHead = s.prevSegments[0] ?? head;
+                  radarActors.push({
+                    id: s.id,
+                    x: prevHead.x + (head.x - prevHead.x) * pt,
+                    y: prevHead.y + (head.y - prevHead.y) * pt,
+                    color: s.color,
+                    isPlayer: !s.isBot,
+                    alive: s.alive,
+                  });
+                }
+                mmCtx.save();
+                mmCtx.setTransform(mmDpr, 0, 0, mmDpr, 0, 0);
+                drawCircularRadarMinimap(
+                  mmCtx,
+                  mmCssSize,
+                  mmDpr,
+                  owState.cols,
+                  owState.rows,
+                  radarActors,
+                );
+                mmCtx.restore();
+              }
+            }
+          } else {
+            drawBackgroundTheme(
+              ctx,
+              width,
+              height,
+              gridRef.current,
+              isGameActive,
+              activeBackgroundId,
+              now / 1000,
+            );
 
-          if (isGameActive) {
-            if (mode === 'single' && snakeStateRef.current) {
-              drawPlayableGame(
+            if (bgOpacityRef.current > 0.01) {
+              drawBackgroundSnakes(
                 ctx,
-                snakeStateRef.current,
-                gridRef.current,
-                tickProgress,
-                now / 1000,
-                eatEffectAgeRef.current,
-                particlePoolRef.current,
-                activeSkin,
-                deathAgeRef.current,
-                currentSettings.vfx,
-                Boolean(playerAbilities.eternalShield),
-                Boolean(playerAbilities.infiniteShield),
-                Boolean(playerAbilities.infiniteMagnet),
-                activeBackgroundId,
+                bgSnakesRef.current,
+                width,
+                height,
+                bgOpacityRef.current,
+                activeBackgroundId === 'shadow-veil',
               );
-            } else if (
-              (mode === 'bots' || mode === 'level') &&
-              botMatchRef.current
-            ) {
-              drawBotMatch(
-                ctx,
-                botMatchRef.current,
-                gridRef.current,
-                tickProgress,
-                now / 1000,
-                particlePoolRef.current,
-                botTickProgress,
-                deathAgeRef.current,
-                deadBotFadeRef.current,
-                currentSettings.vfx,
-                Boolean(playerAbilities.eternalShield),
-                Boolean(playerAbilities.infiniteShield),
-                Boolean(playerAbilities.infiniteMagnet),
-                activeBackgroundId,
-              );
+            }
+
+            if (isGameActive) {
+              if (mode === 'single' && snakeStateRef.current) {
+                drawPlayableGame(
+                  ctx,
+                  snakeStateRef.current,
+                  gridRef.current,
+                  tickProgress,
+                  now / 1000,
+                  eatEffectAgeRef.current,
+                  particlePoolRef.current,
+                  activeSkin,
+                  deathAgeRef.current,
+                  currentSettings.vfx,
+                  Boolean(playerAbilities.eternalShield),
+                  Boolean(playerAbilities.infiniteShield),
+                  Boolean(playerAbilities.infiniteMagnet),
+                  activeBackgroundId,
+                );
+              } else if (mode === 'limited' && limitedMatchRef.current) {
+                drawPlayableGame(
+                  ctx,
+                  limitedMatchRef.current.snake,
+                  gridRef.current,
+                  tickProgress,
+                  now / 1000,
+                  eatEffectAgeRef.current,
+                  particlePoolRef.current,
+                  activeSkin,
+                  deathAgeRef.current,
+                  currentSettings.vfx,
+                  Boolean(playerAbilities.eternalShield),
+                  Boolean(playerAbilities.infiniteShield),
+                  Boolean(playerAbilities.infiniteMagnet),
+                  activeBackgroundId,
+                );
+              } else if (
+                (mode === 'bots' || mode === 'level') &&
+                botMatchRef.current
+              ) {
+                drawBotMatch(
+                  ctx,
+                  botMatchRef.current,
+                  gridRef.current,
+                  tickProgress,
+                  now / 1000,
+                  particlePoolRef.current,
+                  botTickProgress,
+                  deathAgeRef.current,
+                  deadBotFadeRef.current,
+                  currentSettings.vfx,
+                  Boolean(playerAbilities.eternalShield),
+                  Boolean(playerAbilities.infiniteShield),
+                  Boolean(playerAbilities.infiniteMagnet),
+                  activeBackgroundId,
+                );
+              }
             }
           }
 
@@ -3517,10 +5502,28 @@ export default function App() {
         }
       }
 
-      rafId = requestAnimationFrame(frame);
+      if (isModalOverlayState) {
+        scheduleModalNext();
+      } else {
+        rafId = requestAnimationFrame(frame);
+      }
+    };
+
+    const scheduleModalNext = () => {
+      if (modalTimerId) return;
+      modalTimerId = window.setTimeout(() => {
+        modalTimerId = 0;
+        if (!rafId) {
+          rafId = requestAnimationFrame(frame);
+        }
+      }, 110);
     };
 
     const scheduleNext = () => {
+      if (modalTimerId) {
+        window.clearTimeout(modalTimerId);
+        modalTimerId = 0;
+      }
       if (!rafId) {
         lastTime = performance.now();
         rafId = requestAnimationFrame(frame);
@@ -3531,9 +5534,21 @@ export default function App() {
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (modalTimerId) window.clearTimeout(modalTimerId);
       ensureRafRef.current = () => {};
     };
-  }, [commitSaveData, showUnlockedAchievementToasts, syncAbilityHud, syncLevelObjectiveHud, syncPowerUpHud]);
+  }, [
+    awardInMatchGameplayCoins,
+    buildOpenWorldHudSnapshot,
+    commitSaveData,
+    recordPlayerFoodEatenForRun,
+    showUnlockedAchievementToasts,
+    stepAndCollectWorldRewardsForMode,
+    syncAbilityHud,
+    syncCursorVisibility,
+    syncLevelObjectiveHud,
+    syncPowerUpHud,
+  ]);
 
   // Unified Keyboard Input Handling (strictly isolated per GameState)
   useEffect(() => {
@@ -3553,6 +5568,9 @@ export default function App() {
       'customizations',
       'skins',
       'settings',
+      'limitedtime_setup',
+      'openworld_setup',
+      'snake3d_setup',
     ]);
     let heldRepeatCode: string | null = null;
     let heldRepeatDelayTimer: number | null = null;
@@ -3571,6 +5589,10 @@ export default function App() {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Cinematic Reward Reveal modal handles its own Enter / Space / Escape keys
+      if (cinematicRewardModalRef.current) {
+        return;
+      }
       // Name Prompt Modal intercepts cleanly when open
       if (pendingLaunchRef.current) {
         if (e.code === 'Escape') {
@@ -3584,12 +5606,19 @@ export default function App() {
       const state = gameStateRef.current;
 
       // Do not hijack text typing inside text inputs (Room input, Profile name input),
-      // except allow Escape to blur or back out and ArrowUp/ArrowDown to step cleanly.
+      // except allow Escape to blur or back out and ArrowUp/ArrowDown/Enter/W/S on mode setup number fields to navigate cleanly.
       const isTextInput =
         (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
         e.target instanceof HTMLTextAreaElement;
 
       if (isTextInput) {
+        const isNumberSetupInput =
+          e.target instanceof HTMLInputElement &&
+          e.target.type === 'number' &&
+          (state === 'limitedtime_setup' ||
+            state === 'openworld_setup' ||
+            state === 'snake3d_setup');
+        const kLow = e.key.toLowerCase();
         if (e.code === 'Escape') {
           e.preventDefault();
           (e.target as HTMLElement).blur();
@@ -3599,9 +5628,24 @@ export default function App() {
           }
           return;
         }
-        if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        if (state === 'profile' && e.code === 'Enter') {
           e.preventDefault();
           (e.target as HTMLElement).blur();
+          soundManager.playMenuSelect();
+          window.dispatchEvent(new CustomEvent('snake-trigger-profile-save'));
+          return;
+        }
+        if (
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          (isNumberSetupInput &&
+            (kLow === 'w' || kLow === 's' || e.code === 'Enter'))
+        ) {
+          e.preventDefault();
+          (e.target as HTMLElement).blur();
+          if (isNumberSetupInput && e.code === 'Enter') {
+            return;
+          }
         } else {
           return;
         }
@@ -3695,6 +5739,41 @@ export default function App() {
           return;
         }
         if (e.repeat) return;
+        if (gameModeRef.current === '3d' && snake3dStateRef.current) {
+          const mapKeyToHeadRelative = (
+            code: string,
+            key: string,
+          ): HeadRelativeCommand | null => {
+            const k = key.toLowerCase();
+            if (code === 'ArrowUp' || code === 'KeyW' || k === 'w') {
+              return 'FORWARD';
+            }
+            if (code === 'ArrowLeft' || code === 'KeyA' || k === 'a') {
+              return 'TURN_LEFT';
+            }
+            if (code === 'ArrowRight' || code === 'KeyD' || k === 'd') {
+              return 'TURN_RIGHT';
+            }
+            if (code === 'ArrowDown' || code === 'KeyS' || k === 's') {
+              return 'BACKWARD';
+            }
+            return null;
+          };
+
+          const cmd = mapKeyToHeadRelative(e.code, e.key);
+          if (cmd) {
+            const next = enqueueSnake3DRelativeCommand(
+              snake3dStateRef.current,
+              cmd,
+            );
+            if (next !== snake3dStateRef.current) {
+              snake3dStateRef.current = next;
+              soundManager.playTurn();
+            }
+          }
+          return;
+        }
+
         const dir = mapKeyToDirection(e.code, e.key);
         if (dir) {
           const nowMs = performance.now();
@@ -3757,6 +5836,39 @@ export default function App() {
               botMatchRef.current = next;
               soundManager.playTurn();
             }
+          } else if (gameModeRef.current === 'limited' && limitedMatchRef.current) {
+            const prevQueueLen = limitedMatchRef.current.snake.directionQueue.length;
+            const next = enqueueLimitedTimeDirection(limitedMatchRef.current, dir);
+            if (next !== limitedMatchRef.current) {
+              const intervalMs = getEffectiveIntervalMs(
+                getTickIntervalMs(next.snake.score, settingsRef.current.speedPreset),
+                next.snake,
+              );
+              if (
+                prevQueueLen === 0 &&
+                nowMs - lastFastTurnAtRef.current >= intervalMs * 0.85
+              ) {
+                next.tickAccumulatorMs =
+                  next.tickAccumulatorMs >= intervalMs * 0.38
+                    ? Math.max(next.tickAccumulatorMs, intervalMs)
+                    : Math.max(next.tickAccumulatorMs, intervalMs * 0.65);
+                lastFastTurnAtRef.current = nowMs;
+              }
+              limitedMatchRef.current = next;
+              soundManager.playTurn();
+            }
+          } else if (
+            gameModeRef.current === 'openworld' &&
+            openWorldMatchRef.current
+          ) {
+            const next = enqueueOpenWorldPlayerDirection(
+              openWorldMatchRef.current,
+              dir,
+            );
+            if (next !== openWorldMatchRef.current) {
+              openWorldMatchRef.current = next;
+              soundManager.playTurn();
+            }
           }
         }
         return;
@@ -3785,7 +5897,13 @@ export default function App() {
           if (idx === 0) resumeGame();
           else if (idx === 1) restartActiveMode();
           else if (gameModeRef.current === 'level') goToLevelSelect();
-          else goToMainMenu();
+          else if (
+            gameModeRef.current === 'limited' ||
+            gameModeRef.current === 'openworld' ||
+            gameModeRef.current === '3d'
+          ) {
+            goToPlayzone();
+          } else goToMainMenu();
         }
         return;
       }
@@ -3813,12 +5931,24 @@ export default function App() {
             restartActiveMode();
           } else if (gameModeRef.current === 'level') {
             goToLevelSelect();
+          } else if (
+            gameModeRef.current === 'limited' ||
+            gameModeRef.current === 'openworld' ||
+            gameModeRef.current === '3d'
+          ) {
+            goToPlayzone();
           } else {
             goToMainMenu();
           }
         } else if (e.code === 'Escape') {
           if (gameModeRef.current === 'level') {
             goToLevelSelect();
+          } else if (
+            gameModeRef.current === 'limited' ||
+            gameModeRef.current === 'openworld' ||
+            gameModeRef.current === '3d'
+          ) {
+            goToPlayzone();
           } else {
             goToMainMenu();
           }
@@ -3898,6 +6028,258 @@ export default function App() {
         } else if (e.code === 'Enter') {
           const option = MAIN_MENU_OPTIONS[menuSelectedRef.current];
           if (option) activateMainMenuOption(option.id);
+        }
+        return;
+      }
+
+      // Playzone Hub Controls (6 mode cards in 2-col grid + Back button at index 6)
+      if (state === 'playzone') {
+        if (e.repeat) return;
+        const k = e.key.toLowerCase();
+        const cur = playzoneFocusRef.current;
+        const backIdx = PLAYZONE_CARDS.length;
+
+        if (e.code === 'Escape') {
+          soundManager.playMenuSelect();
+          setGameState('title');
+          return;
+        }
+        let next = cur;
+        if (e.code === 'ArrowLeft' || k === 'a') {
+          if (cur < backIdx && cur % 2 === 1) next = cur - 1;
+        } else if (e.code === 'ArrowRight' || k === 'd') {
+          if (cur < backIdx && cur % 2 === 0 && cur + 1 < backIdx) next = cur + 1;
+        } else if (e.code === 'ArrowUp' || k === 'w') {
+          if (cur === backIdx) next = backIdx - 1;
+          else if (cur >= 2) next = cur - 2;
+        } else if (e.code === 'ArrowDown' || k === 's') {
+          if (cur < backIdx) {
+            next = cur + 2 < backIdx ? cur + 2 : backIdx;
+          }
+        } else if (e.code === 'Enter') {
+          if (cur === backIdx) {
+            activatePlayzoneOption('back');
+          } else {
+            const card = PLAYZONE_CARDS[cur];
+            if (card) activatePlayzoneOption(card.id);
+          }
+          return;
+        }
+        if (next !== cur) {
+          soundManager.playMenuMove();
+          playzoneFocusRef.current = next;
+          setPlayzoneFocusIndex(next);
+        }
+        return;
+      }
+
+      if (
+        state === 'limitedtime_setup' ||
+        state === 'openworld_setup' ||
+        state === 'snake3d_setup'
+      ) {
+        const k = e.key.toLowerCase();
+        const isUp = e.code === 'ArrowUp' || k === 'w';
+        const isDown = e.code === 'ArrowDown' || k === 's';
+        const isLeft = e.code === 'ArrowLeft' || k === 'a';
+        const isRight = e.code === 'ArrowRight' || k === 'd';
+        const isEnter = e.code === 'Enter';
+
+        if (e.code === 'Escape') {
+          if (e.repeat) return;
+          soundManager.playMenuSelect();
+          soundManager.stopPreviewTrack();
+          setPreviewingTrackId(null);
+          setGameState('playzone');
+          return;
+        }
+        if (isEnter && e.repeat) return;
+
+        const modeKind =
+          state === 'limitedtime_setup'
+            ? 'limited'
+            : state === 'openworld_setup'
+              ? 'openworld'
+              : '3d';
+        const layout = getModeSetupRowLayout(modeKind);
+        const curRow = Math.min(modeSetupFocusRowRef.current, layout.totalRows - 1);
+
+        if (isUp || isDown) {
+          const nextRow = stepWrappedRow(
+            curRow,
+            isDown ? 1 : -1,
+            layout.totalRows,
+          );
+          if (nextRow !== curRow) {
+            soundManager.playMenuMove();
+          }
+          handleModeSetupFocusChange(nextRow);
+          return;
+        }
+
+        const save = saveDataRef.current;
+        const ownedSkins = save.ownedSkins.length > 0 ? save.ownedSkins : ['acid-arcade'];
+        const ownedBgs =
+          save.ownedBackgrounds.length > 0 ? save.ownedBackgrounds : ['dotted-dark'];
+        const ownedEffects = buildOwnedEffectOptions(save.ownedVisualEffects).map(
+          (o) => o.id,
+        );
+        const ownedMusic =
+          save.ownedMusic.length > 0 ? save.ownedMusic : ['arcade-retro'];
+
+        const activeCfg =
+          modeKind === 'limited'
+            ? limitedConfigRef.current
+            : modeKind === 'openworld'
+              ? openWorldConfigRef.current
+              : snake3dConfigRef.current;
+
+        const applySharedPatch = (patch: {
+          skinId?: string;
+          backgroundId?: BackgroundThemeId;
+          effectId?: EatParticleStyleSetting;
+          musicTrackId?: MusicTrackId;
+          musicEnabled?: boolean;
+          sfxEnabled?: boolean;
+        }) => {
+          if (modeKind === 'limited') handleUpdateLimitedConfig(patch);
+          else if (modeKind === 'openworld') handleUpdateOpenWorldConfig(patch);
+          else handleUpdateSnake3DConfig(patch);
+        };
+
+        if (isLeft || isRight) {
+          const delta = isRight ? 1 : -1;
+          if (curRow === layout.skinRow) {
+            soundManager.playMenuMove();
+            applySharedPatch({
+              skinId: stepPresetValue(ownedSkins, activeCfg.skinId, delta),
+            });
+          } else if (curRow === layout.backgroundRow) {
+            soundManager.playMenuMove();
+            applySharedPatch({
+              backgroundId: stepPresetValue(
+                ownedBgs,
+                activeCfg.backgroundId,
+                delta,
+              ) as BackgroundThemeId,
+            });
+          } else if (curRow === layout.effectRow) {
+            soundManager.playMenuMove();
+            applySharedPatch({
+              effectId: stepPresetValue(
+                ownedEffects,
+                activeCfg.effectId,
+                delta,
+              ) as EatParticleStyleSetting,
+            });
+          } else if (curRow === layout.musicTrackRow) {
+            soundManager.playMenuMove();
+            applySharedPatch({
+              musicTrackId: stepPresetValue(
+                ownedMusic,
+                activeCfg.musicTrackId,
+                delta,
+              ) as MusicTrackId,
+            });
+          } else if (curRow === layout.musicToggleRow) {
+            soundManager.playMenuMove();
+            applySharedPatch({ musicEnabled: !activeCfg.musicEnabled });
+          } else if (curRow === layout.sfxToggleRow) {
+            soundManager.playMenuMove();
+            applySharedPatch({ sfxEnabled: !activeCfg.sfxEnabled });
+          } else if (
+            modeKind === 'limited' &&
+            curRow === layout.timeLimitRow
+          ) {
+            soundManager.playMenuMove();
+            handleUpdateLimitedConfig({
+              timeLimitSeconds: stepPresetValue(
+                LIMITED_TIME_PRESETS,
+                limitedConfigRef.current.timeLimitSeconds,
+                delta,
+              ),
+            });
+          } else if (
+            modeKind === 'limited' &&
+            curRow === layout.foodGoalRow
+          ) {
+            soundManager.playMenuMove();
+            handleUpdateLimitedConfig({
+              foodGoal: stepPresetValue(
+                LIMITED_FOOD_GOAL_PRESETS,
+                limitedConfigRef.current.foodGoal,
+                delta,
+              ),
+            });
+          } else if (
+            modeKind === 'openworld' &&
+            curRow === layout.openWorldBotsRow
+          ) {
+            soundManager.playMenuMove();
+            handleUpdateOpenWorldConfig({
+              botCount: stepPresetValue(
+                OPEN_WORLD_BOT_PRESETS,
+                openWorldConfigRef.current.botCount,
+                delta,
+              ),
+            });
+          } else if (
+            modeKind === '3d' &&
+            curRow === layout.snake3dBotsRow
+          ) {
+            soundManager.playMenuMove();
+            handleUpdateSnake3DConfig({
+              botCount: stepPresetValue(
+                SNAKE_3D_BOT_PRESETS,
+                snake3dConfigRef.current.botCount,
+                delta,
+              ),
+            });
+          } else if (
+            modeKind === '3d' &&
+            curRow === layout.snake3dSpeedRow
+          ) {
+            soundManager.playMenuMove();
+            handleUpdateSnake3DConfig({
+              speedPreset: stepPresetValue(
+                SNAKE_3D_SPEED_PRESETS,
+                snake3dConfigRef.current.speedPreset,
+                delta,
+              ),
+            });
+          } else if (curRow === layout.actionsRow) {
+            soundManager.playMenuMove();
+            handleModeSetupFocusChange(
+              curRow,
+              modeSetupActionColRef.current === 0 ? 1 : 0,
+            );
+          }
+          return;
+        }
+
+        if (isEnter) {
+          if (curRow === layout.musicTrackRow) {
+            handleToggleTrackPreview(activeCfg.musicTrackId);
+          } else if (curRow === layout.musicToggleRow) {
+            soundManager.playMenuSelect();
+            applySharedPatch({ musicEnabled: !activeCfg.musicEnabled });
+          } else if (curRow === layout.sfxToggleRow) {
+            soundManager.playMenuSelect();
+            applySharedPatch({ sfxEnabled: !activeCfg.sfxEnabled });
+          } else if (
+            curRow === layout.actionsRow &&
+            modeSetupActionColRef.current === 0
+          ) {
+            soundManager.playMenuSelect();
+            soundManager.stopPreviewTrack();
+            setPreviewingTrackId(null);
+            setGameState('playzone');
+          } else {
+            soundManager.playMenuSelect();
+            if (modeKind === 'limited') requestStartLimitedTime();
+            else if (modeKind === 'openworld') requestStartOpenWorld();
+            else requestStart3DSnake();
+          }
         }
         return;
       }
@@ -4785,7 +7167,10 @@ export default function App() {
           setProfileFocusRow(next);
         } else if (e.code === 'Enter') {
           const row = profileFocusRowRef.current;
-          if (row === 2) {
+          if (row === 0 || row === 1) {
+            soundManager.playMenuSelect();
+            window.dispatchEvent(new CustomEvent('snake-trigger-profile-save'));
+          } else if (row === 2) {
             soundManager.playMenuSelect();
             setGameState('title');
           }
@@ -4803,7 +7188,11 @@ export default function App() {
         if (e.code === 'Escape') {
           clearLockedLevelMessage();
           soundManager.playMenuSelect();
-          setGameState('multiplayer');
+          setGameState(
+            playzoneOriginRef.current === 'multiplayer'
+              ? 'multiplayer'
+              : 'playzone',
+          );
           return;
         }
         // Disable vertical navigation (Up/Down/W/S) completely in Campaign Map
@@ -4838,7 +7227,11 @@ export default function App() {
           if (cur === backIdx) {
             clearLockedLevelMessage();
             soundManager.playMenuSelect();
-            setGameState('multiplayer');
+            setGameState(
+              playzoneOriginRef.current === 'multiplayer'
+                ? 'multiplayer'
+                : 'playzone',
+            );
           } else {
             const lvl = cur + 1;
             const entry = saveDataRef.current.levels[lvl];
@@ -5335,7 +7728,7 @@ export default function App() {
           if (option) activateMultiplayerOption(option.id);
         } else if (e.code === 'Escape') {
           soundManager.playMenuSelect();
-          setGameState('title');
+          setGameState('playzone');
         }
         return;
       }
@@ -5413,7 +7806,7 @@ export default function App() {
 
         if (e.code === 'Escape') {
           soundManager.playMenuSelect();
-          setGameState('multiplayer');
+          setGameState('playzone');
         } else if (e.code === 'ArrowUp' || k === 'w') {
           const next = Math.max(0, botSetupFocusRowRef.current - 1);
           if (next !== botSetupFocusRowRef.current) soundManager.playMenuMove();
@@ -5456,7 +7849,7 @@ export default function App() {
         } else if (e.code === 'Enter') {
           soundManager.playMenuSelect();
           if (botSetupFocusRowRef.current === 3) {
-            setGameState('multiplayer');
+            setGameState('playzone');
           } else {
             requestStartBotMatch();
           }
@@ -5623,12 +8016,15 @@ export default function App() {
   }, [
     activateMainMenuOption,
     activateMultiplayerOption,
+    activatePlayzoneOption,
     backToCustomizationHub,
     exitCustomizations,
     goToLevelSelect,
     goToMainMenu,
+    goToPlayzone,
     handleClaimAchievementReward,
     handleClaimDailyReward,
+    handleModeSetupFocusChange,
     handlePreviewSfx,
     handleRandomizeLevelConfig,
     handleSelectOrPurchaseCosmetic,
@@ -5639,13 +8035,19 @@ export default function App() {
     handleShopPreviewItem,
     handleToggleTrackPreview,
     handleUpdateLevelConfig,
+    handleUpdateLimitedConfig,
+    handleUpdateOpenWorldConfig,
     handleUpdateSettings,
+    handleUpdateSnake3DConfig,
     openCustomizationCategory,
     openCustomizations,
     openShopSection,
     pauseGame,
+    requestStart3DSnake,
     requestStartBotMatch,
     requestStartLevel,
+    requestStartLimitedTime,
+    requestStartOpenWorld,
     resolveDefaultShopItemId,
     restartActiveMode,
     resumeGame,
@@ -5654,9 +8056,9 @@ export default function App() {
     togglePause,
   ]);
 
-  // Touch swipe controls for mobile/tablet playability
+  // Touch swipe controls for mobile/tablet playability (3D Snake is PC-only)
   const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (gameStateRef.current !== 'playing') return;
+    if (gameStateRef.current !== 'playing' || gameModeRef.current === '3d') return;
     const touch = e.touches[0];
     if (touch) {
       touchStartRef.current = { x: touch.clientX, y: touch.clientY };
@@ -5664,7 +8066,13 @@ export default function App() {
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (gameStateRef.current !== 'playing' || !touchStartRef.current) return;
+    if (
+      gameStateRef.current !== 'playing' ||
+      gameModeRef.current === '3d' ||
+      !touchStartRef.current
+    ) {
+      return;
+    }
     const touch = e.touches[0];
     if (!touch) return;
 
@@ -5734,6 +8142,39 @@ export default function App() {
         botMatchRef.current = next;
         soundManager.playTurn();
       }
+    } else if (gameModeRef.current === 'limited' && limitedMatchRef.current) {
+      const prevQueueLen = limitedMatchRef.current.snake.directionQueue.length;
+      const next = enqueueLimitedTimeDirection(limitedMatchRef.current, dir);
+      if (next !== limitedMatchRef.current) {
+        const intervalMs = getEffectiveIntervalMs(
+          getTickIntervalMs(next.snake.score, settingsRef.current.speedPreset),
+          next.snake,
+        );
+        if (
+          prevQueueLen === 0 &&
+          nowMs - lastFastTurnAtRef.current >= intervalMs * 0.85
+        ) {
+          next.tickAccumulatorMs =
+            next.tickAccumulatorMs >= intervalMs * 0.38
+              ? Math.max(next.tickAccumulatorMs, intervalMs)
+              : Math.max(next.tickAccumulatorMs, intervalMs * 0.65);
+          lastFastTurnAtRef.current = nowMs;
+        }
+        limitedMatchRef.current = next;
+        soundManager.playTurn();
+      }
+    } else if (
+      gameModeRef.current === 'openworld' &&
+      openWorldMatchRef.current
+    ) {
+      const next = enqueueOpenWorldPlayerDirection(
+        openWorldMatchRef.current,
+        dir,
+      );
+      if (next !== openWorldMatchRef.current) {
+        openWorldMatchRef.current = next;
+        soundManager.playTurn();
+      }
     }
     touchStartRef.current = { x: touch.clientX, y: touch.clientY };
   };
@@ -5742,7 +8183,20 @@ export default function App() {
     gameMode === 'level' && activeLevelNumber !== null
       ? (saveData.levels[activeLevelNumber]?.config.playerSkinId ??
         settings.selectedSkinId)
-      : settings.selectedSkinId;
+      : gameMode === 'limited'
+        ? limitedConfig.skinId
+        : gameMode === 'openworld'
+          ? openWorldConfig.skinId
+          : gameMode === '3d'
+            ? snake3dConfig.skinId
+            : settings.selectedSkinId;
+
+  const is3dActive =
+    gameMode === '3d' &&
+    (gameState === 'playing' ||
+      gameState === 'paused' ||
+      gameState === 'dying' ||
+      gameState === 'gameover');
 
   return (
     <div
@@ -5755,8 +8209,17 @@ export default function App() {
         data-testid="game-canvas"
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
-        className="block h-full w-full"
+        className={is3dActive ? 'hidden' : 'block h-full w-full'}
       />
+
+      {is3dActive && (
+        <Snake3DCanvas
+          simStateRef={snake3dStateRef}
+          gameState={gameState}
+          backgroundId={snake3dConfig.backgroundId}
+          minimapCanvasRef={snake3dMinimapCanvasRef}
+        />
+      )}
 
       <MenuScreens
         gameState={gameState}
@@ -6086,11 +8549,198 @@ export default function App() {
           walletMoneySectionRef.current = secIdx;
           setWalletMoneySection(secIdx);
         }}
+        onBackFromLevels={() => {
+          soundManager.playMenuSelect();
+          setGameState(
+            playzoneOriginRef.current === 'multiplayer'
+              ? 'multiplayer'
+              : 'playzone',
+          );
+        }}
+        onBackFromBotSetup={() => {
+          soundManager.playMenuSelect();
+          setGameState('playzone');
+        }}
+        onBackToPlayzone={goToPlayzone}
+        playzoneFocusIndex={playzoneFocusIndex}
+        onPlayzoneFocusIndexChange={setPlayzoneFocusIndex}
+        onActivatePlayzoneOption={activatePlayzoneOption}
+        limitedConfig={limitedConfig}
+        onUpdateLimitedConfig={handleUpdateLimitedConfig}
+        onStartLimitedTime={() => {
+          soundManager.playMenuSelect();
+          requestStartLimitedTime();
+        }}
+        openWorldConfig={openWorldConfig}
+        onUpdateOpenWorldConfig={handleUpdateOpenWorldConfig}
+        onStartOpenWorld={() => {
+          soundManager.playMenuSelect();
+          requestStartOpenWorld();
+        }}
+        snake3dConfig={snake3dConfig}
+        onUpdateSnake3DConfig={handleUpdateSnake3DConfig}
+        onStartSnake3D={() => {
+          soundManager.playMenuSelect();
+          requestStart3DSnake();
+        }}
+        modeSetupFocusRow={modeSetupFocusRow}
+        modeSetupActionCol={modeSetupActionCol}
+        onModeSetupFocusChange={handleModeSetupFocusChange}
         onWalletSpotlightPreview={() => {
           soundManager.playMenuMove();
           setWalletPreviewPulseKey((p) => p + 1);
         }}
       />
+
+      {gameMode === 'limited' && (
+        <LimitedTimeHud
+          gameState={gameState}
+          playerName={saveData.playerName}
+          score={limitedHud.score}
+          foodCollected={limitedHud.foodCollected}
+          foodGoal={limitedHud.foodGoal}
+          remainingMs={limitedHud.remainingMs}
+          activePowerUpHud={powerUpHud}
+          magnetBarRef={magnetBarRef}
+          shieldBarRef={shieldBarRef}
+          speedBarRef={speedBarRef}
+          ratBarRef={ratBarRef}
+          isAudioMuted={
+            settings.muted ||
+            (!limitedConfig.sfxEnabled && !limitedConfig.musicEnabled)
+          }
+          isFullscreen={isFullscreen}
+          runSummary={runSummary}
+          gameOverSelectedIndex={gameOverSelectedIndex}
+          onGameOverSelectedIndex={(idx) => {
+            gameOverSelectedRef.current = idx;
+            setGameOverSelectedIndex(idx);
+          }}
+          onHoverSound={() => soundManager.playMenuMove()}
+          onTogglePause={togglePause}
+          onToggleMute={() => {
+            const cfg = limitedConfigRef.current;
+            const currentlyMuted =
+              settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
+            if (currentlyMuted) {
+              if (settingsRef.current.muted) {
+                handleUpdateSettings({ muted: false });
+              }
+              handleUpdateLimitedConfig({
+                musicEnabled: true,
+                sfxEnabled: true,
+              });
+            } else {
+              handleUpdateLimitedConfig({
+                musicEnabled: false,
+                sfxEnabled: false,
+              });
+            }
+          }}
+          onToggleFullscreen={() => void toggleFullscreen()}
+          onPlayAgain={restartActiveMode}
+          onBackToPlayzone={goToPlayzone}
+        />
+      )}
+
+      {gameMode === 'openworld' && (
+        <OpenWorldHud
+          gameState={gameState}
+          playerName={saveData.playerName}
+          score={openWorldHud.score}
+          playerLength={openWorldHud.playerLength}
+          aliveBotCount={openWorldHud.aliveBotCount}
+          totalBotCount={openWorldHud.totalBotCount}
+          totalFoodEatenAllSnakes={openWorldHud.totalFoodEatenAllSnakes}
+          nextRatMilestone={openWorldHud.nextRatMilestone}
+          ratActive={openWorldHud.ratActive}
+          leaderboard={openWorldHud.leaderboard}
+          minimapCanvasRef={openWorldMinimapCanvasRef}
+          boundaryInfo={openWorldHud.boundaryInfo}
+          activePowerUpHud={powerUpHud}
+          magnetBarRef={magnetBarRef}
+          shieldBarRef={shieldBarRef}
+          speedBarRef={speedBarRef}
+          isAudioMuted={
+            settings.muted ||
+            (!openWorldConfig.sfxEnabled && !openWorldConfig.musicEnabled)
+          }
+          isFullscreen={isFullscreen}
+          runSummary={runSummary}
+          gameOverSelectedIndex={gameOverSelectedIndex}
+          onGameOverSelectedIndex={(idx) => {
+            gameOverSelectedRef.current = idx;
+            setGameOverSelectedIndex(idx);
+          }}
+          onHoverSound={() => soundManager.playMenuMove()}
+          onTogglePause={togglePause}
+          onToggleMute={() => {
+            const cfg = openWorldConfigRef.current;
+            const currentlyMuted =
+              settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
+            if (currentlyMuted) {
+              if (settingsRef.current.muted) {
+                handleUpdateSettings({ muted: false });
+              }
+              handleUpdateOpenWorldConfig({
+                musicEnabled: true,
+                sfxEnabled: true,
+              });
+            } else {
+              handleUpdateOpenWorldConfig({
+                musicEnabled: false,
+                sfxEnabled: false,
+              });
+            }
+          }}
+          onToggleFullscreen={() => void toggleFullscreen()}
+          onPlayAgain={restartActiveMode}
+          onBackToPlayzone={goToPlayzone}
+        />
+      )}
+
+      {is3dActive && (
+        <Snake3DHud
+          gameState={gameState}
+          simState={snake3dHud}
+          minimapCanvasRef={snake3dMinimapCanvasRef}
+          isAudioMuted={
+            settings.muted ||
+            (!snake3dConfig.sfxEnabled && !snake3dConfig.musicEnabled)
+          }
+          isFullscreen={isFullscreen}
+          pauseSelectedIndex={pauseSelectedIndex}
+          onPauseSelectedIndex={(idx) => {
+            pauseSelectedRef.current = idx;
+            setPauseSelectedIndex(idx);
+          }}
+          onToggleMute={() => {
+            const cfg = snake3dConfigRef.current;
+            const currentlyMuted =
+              settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
+            if (currentlyMuted) {
+              if (settingsRef.current.muted) {
+                handleUpdateSettings({ muted: false });
+              }
+              handleUpdateSnake3DConfig({
+                musicEnabled: true,
+                sfxEnabled: true,
+              });
+            } else {
+              handleUpdateSnake3DConfig({
+                musicEnabled: false,
+                sfxEnabled: false,
+              });
+            }
+          }}
+          onToggleFullscreen={() => void toggleFullscreen()}
+          onTogglePause={togglePause}
+          onResume={resumeGame}
+          onRestart={restartActiveMode}
+          onBackToPlayzone={goToPlayzone}
+          onHoverSound={() => soundManager.playMenuMove()}
+        />
+      )}
 
       <GameOverlays
         gameState={gameState}
@@ -6108,24 +8758,69 @@ export default function App() {
         speedBarRef={speedBarRef}
         ratBarRef={ratBarRef}
         isAudioMuted={
-          settings.muted || (!settings.soundEnabled && !settings.musicEnabled)
+          gameMode === 'limited'
+            ? settings.muted ||
+              (!limitedConfig.sfxEnabled && !limitedConfig.musicEnabled)
+            : gameMode === 'openworld'
+              ? settings.muted ||
+                (!openWorldConfig.sfxEnabled && !openWorldConfig.musicEnabled)
+              : gameMode === '3d'
+                ? settings.muted ||
+                  (!snake3dConfig.sfxEnabled && !snake3dConfig.musicEnabled)
+                : settings.muted ||
+                  (!settings.soundEnabled && !settings.musicEnabled)
         }
         isFullscreen={isFullscreen}
         selectedSkinId={activeSkinIdForHud}
+        snake3dBackgroundId={snake3dConfig.backgroundId}
         gameOverAnimationEnabled={settings.vfx.gameOverAnimation}
         runSummary={runSummary}
         pauseSelectedIndex={pauseSelectedIndex}
         gameOverSelectedIndex={gameOverSelectedIndex}
-        onPauseSelectedIndex={setPauseSelectedIndex}
-        onGameOverSelectedIndex={setGameOverSelectedIndex}
+        onPauseSelectedIndex={(idx) => {
+          pauseSelectedRef.current = idx;
+          setPauseSelectedIndex(idx);
+        }}
+        onGameOverSelectedIndex={(idx) => {
+          gameOverSelectedRef.current = idx;
+          setGameOverSelectedIndex(idx);
+        }}
         onTogglePause={togglePause}
         onResume={resumeGame}
         onRestart={restartActiveMode}
         onMainMenu={goToMainMenu}
+        onBackToPlayzone={goToPlayzone}
         onLevelSelect={goToLevelSelect}
-        onToggleMute={() =>
-          handleUpdateSettings({ muted: !settings.muted })
-        }
+        onToggleMute={() => {
+          const mode = gameModeRef.current;
+          if (mode === 'limited') {
+            const cfg = limitedConfigRef.current;
+            const muted = settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
+            if (muted) {
+              if (settingsRef.current.muted) handleUpdateSettings({ muted: false });
+              handleUpdateLimitedConfig({ musicEnabled: true, sfxEnabled: true });
+            } else {
+              handleUpdateLimitedConfig({ musicEnabled: false, sfxEnabled: false });
+            }
+          } else if (mode === 'openworld') {
+            const cfg = openWorldConfigRef.current;
+            const muted = settingsRef.current.muted || (!cfg.musicEnabled && !cfg.sfxEnabled);
+            if (muted) {
+              if (settingsRef.current.muted) handleUpdateSettings({ muted: false });
+              handleUpdateOpenWorldConfig({ musicEnabled: true, sfxEnabled: true });
+            } else {
+              handleUpdateOpenWorldConfig({ musicEnabled: false, sfxEnabled: false });
+            }
+          } else {
+            const s = settingsRef.current;
+            const muted = s.muted || (!s.soundEnabled && !s.musicEnabled);
+            if (muted) {
+              handleUpdateSettings({ muted: false, soundEnabled: true, musicEnabled: true });
+            } else {
+              handleUpdateSettings({ muted: true });
+            }
+          }
+        }}
         onToggleFullscreen={() => void toggleFullscreen()}
         onHoverSound={() => soundManager.playMenuMove()}
         achievementToast={achievementToast}
@@ -6141,6 +8836,21 @@ export default function App() {
           }}
         />
       )}
+
+      {worldMilestoneToast && (
+        <div
+          data-testid="world-milestone-toast"
+          role="status"
+          className="pointer-events-none fixed bottom-5 right-5 z-40 rounded-xl border border-amber-400/50 bg-[#090E1C]/95 px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.08em] text-amber-200 shadow-2xl"
+        >
+          {worldMilestoneToast}
+        </div>
+      )}
+
+      <CinematicRewardModal
+        reward={cinematicRewardModal}
+        onCollect={handleCollectRewardModal}
+      />
     </div>
   );
 }

@@ -1,8 +1,12 @@
 export type GameState =
   | 'title'
+  | 'playzone'
   | 'multiplayer'
   | 'room'
   | 'botsetup'
+  | 'limitedtime_setup'
+  | 'openworld_setup'
+  | 'snake3d_setup'
   | 'levels'
   | 'levelconfig'
   | 'levelvictory'
@@ -20,7 +24,39 @@ export type GameState =
 
 export type CustomizationCategory = 'skins' | 'backgrounds' | 'music' | 'effects';
 
-export type GameMode = 'single' | 'bots' | 'level';
+export type GameMode = 'single' | 'bots' | 'level' | 'limited' | 'openworld' | '3d';
+
+export interface LimitedTimeConfig {
+  skinId: string;
+  backgroundId: BackgroundThemeId;
+  effectId: EatParticleStyleSetting;
+  musicTrackId: MusicTrackId;
+  musicEnabled: boolean;
+  sfxEnabled: boolean;
+  timeLimitSeconds: number;
+  foodGoal: number;
+}
+
+export interface OpenWorldConfig {
+  skinId: string;
+  backgroundId: BackgroundThemeId;
+  effectId: EatParticleStyleSetting;
+  musicTrackId: MusicTrackId;
+  musicEnabled: boolean;
+  sfxEnabled: boolean;
+  botCount: number;
+}
+
+export interface Snake3DConfig {
+  skinId: string;
+  backgroundId: BackgroundThemeId;
+  effectId: EatParticleStyleSetting;
+  musicTrackId: MusicTrackId;
+  musicEnabled: boolean;
+  sfxEnabled: boolean;
+  botCount: number;
+  speedPreset: SpeedPreset;
+}
 
 export type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 
@@ -229,6 +265,36 @@ export interface PowerUpProp {
   ttlMs: number;
 }
 
+export type WorldCollectibleKind = 'chest' | 'mystery-box';
+
+export type WorldCollectibleTier = 'normal' | 'epic' | 'premium';
+
+export interface PendingWorldReward {
+  id: string;
+  entityKind: WorldCollectibleKind;
+  tier: WorldCollectibleTier;
+  source: 'coin_milestone' | 'random_spawn' | 'food_milestone';
+  unlockedAt: number;
+  milestoneFoodCount?: number;
+  rewardName?: string;
+}
+
+export interface WorldCollectibleItem {
+  id: string;
+  entityKind: WorldCollectibleKind;
+  tier: WorldCollectibleTier;
+  x: number;
+  y: number;
+  floatX: number;
+  floatY: number;
+  pulledByMagnet: boolean;
+  ttlMs: number;
+  source: 'coin_milestone' | 'random_spawn' | 'food_milestone';
+  queueRewardId?: string;
+  milestoneFoodCount?: number;
+  rewardName?: string;
+}
+
 export interface WildRatState {
   id: number;
   x: number;
@@ -286,6 +352,7 @@ export interface PlayableSnakeState {
   eternalShieldCooldownMs?: number;
   eternalShieldFlashMs?: number;
   powerUps?: PowerUpProp[];
+  worldCollectibles?: WorldCollectibleItem[];
   nextPowerUpId?: number;
   powerUpSpawnTimerMs?: number;
   shieldSpawnTimerMs?: number;
@@ -294,6 +361,8 @@ export interface PlayableSnakeState {
   nextRatId?: number;
   ratEligibleReached?: boolean;
   ratSpawnDelayMs?: number;
+  ratFirstTargetFoods?: number;
+  ratCompletedMilestoneIndex?: number;
 }
 
 export interface SharedFoodItem {
@@ -365,6 +434,7 @@ export interface BotMatchState {
   ratBonusFoods?: number;
   ratsCaught?: number;
   powerUps?: PowerUpProp[];
+  worldCollectibles?: WorldCollectibleItem[];
   nextPowerUpId?: number;
   powerUpSpawnTimerMs?: number;
   shieldSpawnTimerMs?: number;
@@ -373,6 +443,8 @@ export interface BotMatchState {
   nextRatId?: number;
   ratEligibleReached?: boolean;
   ratSpawnDelayMs?: number;
+  ratFirstTargetFoods?: number;
+  ratCompletedMilestoneIndex?: number;
 }
 
 export interface ArenaSnapshotSnake {
@@ -411,6 +483,17 @@ export interface RunSummary {
   length: number;
   skinId: string;
   outcome?: 'won' | 'lost';
+  foodCollected?: number;
+  foodGoal?: number;
+  elapsedMs?: number;
+  timeLimitMs?: number;
+  timeoutLost?: boolean;
+  botsEliminated?: number;
+  totalBots?: number;
+  coinsAwarded?: number;
+  kills?: number;
+  deathReason?: 'boundary' | 'collision' | 'self' | null;
+  killerName?: string | null;
   arenaSnapshot?: ArenaSnapshot;
   standings?: {
     id: string;
@@ -495,7 +578,9 @@ export type RewardSource =
   | 'achievement'
   | 'daily_login'
   | 'spin_wheel'
-  | 'mystery_box';
+  | 'mystery_box'
+  | 'world_chest'
+  | 'open_world_victory';
 
 export type MysteryBoxTier = 'normal' | 'epic' | 'premium';
 
@@ -660,6 +745,10 @@ export interface PlayerSaveDataV2 {
   spinCoinsEarned?: number;
   spinRewardsCollected?: number;
   boxStats?: BoxOpeningStats;
+  chestStats?: BoxOpeningStats;
+  eligibleGameplayCoins?: number;
+  worldRewardProgressCoins?: number;
+  pendingWorldRewards?: PendingWorldReward[];
   firstVictoryBonusClaimed: boolean;
   eligibleBotWins: number;
   consecutiveBotWins: number;

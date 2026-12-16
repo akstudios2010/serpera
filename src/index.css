@@ -345,12 +345,115 @@ input[type='range'].arcade-slider::-moz-range-thumb {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .skin-carousel-card,
-  .animate-result-card,
-  .animate-gameover-backdrop {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+@keyframes rewardModalBackdrop {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
   }
 }
 
+@keyframes rewardChestCharge {
+  0% {
+    transform: translateY(18px) scale(0.76) rotate(0deg);
+    opacity: 0;
+  }
+  28% {
+    transform: translateY(0px) scale(1.04) rotate(0deg);
+    opacity: 1;
+  }
+  45% {
+    transform: translateY(-4px) scale(1.06) rotate(-4deg);
+  }
+  60% {
+    transform: translateY(-5px) scale(1.08) rotate(4deg);
+  }
+  75% {
+    transform: translateY(-6px) scale(1.12) rotate(-3deg);
+  }
+  90% {
+    transform: translateY(-8px) scale(1.18) rotate(2deg);
+  }
+  100% {
+    transform: translateY(-10px) scale(1.28) rotate(0deg);
+    opacity: 0;
+  }
+}
+
+@keyframes rewardCardFlipIn {
+  0% {
+    opacity: 0;
+    transform: perspective(1000px) rotateY(-88deg) scale(0.76) translateY(18px);
+  }
+  58% {
+    opacity: 1;
+    transform: perspective(1000px) rotateY(8deg) scale(1.03) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1000px) rotateY(0deg) scale(1) translateY(0);
+  }
+}
+
+@keyframes rewardSparkleBurst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx, 0px), var(--ty, -60px)) scale(1.15);
+  }
+}
+
+@keyframes rewardRadialPulse {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.animate-reward-backdrop {
+  animation: rewardModalBackdrop 0.22s ease-out forwards;
+}
+
+.animate-reward-chest-charge {
+  animation: rewardChestCharge 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-reward-card-flip {
+  transform-style: preserve-3d;
+  animation: rewardCardFlipIn 0.56s cubic-bezier(0.2, 0.9, 0.24, 1) forwards;
+}
+
+.animate-reward-sparkle {
+  animation: rewardSparkleBurst 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-reward-radial {
+  animation: rewardRadialPulse 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skin-carousel-card,
+  .animate-result-card,
+  .animate-gameover-backdrop,
+  .animate-reward-backdrop,
+  .animate-reward-chest-charge,
+  .animate-reward-card-flip,
+  .animate-reward-sparkle,
+  .animate-reward-radial {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

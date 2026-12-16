@@ -13,10 +13,12 @@ import {
   stepSnakeWithEvents,
 } from './engine';
 import {
+  computeFirstRatTargetFoods,
   computeInitialShieldDelayMs,
   computeShieldCooldownMs,
   decaySnakeEffectTimers,
   getEffectiveIntervalMs,
+  getEligibleRatMilestoneIndex,
   getPowerUpHudRatios,
   grantPowerUpEffect,
   isSnakeProtected,
@@ -31,6 +33,8 @@ import {
   SHIELD_MAX_COOLDOWN_MS,
   SHIELD_MIN_COOLDOWN_MS,
   SHIELD_MIN_SEPARATION_CELLS,
+  SHIELD_THRESHOLD_FOODS,
+  shouldSpawnMilestoneRat,
   spawnPowerUpProp,
   spawnShieldPowerUpProp,
   spawnWildRatEntity,
@@ -334,63 +338,105 @@ test('Bot Match Energy Shield lets protected snake survive colliding into enemy 
   assert.equal(h2hRes.status, 'player_won');
 });
 
-test('Wild Rat strictly NEVER spawns before 30 normal foods, never spawns deterministically on pickup #30, and only 1 exists at a time', () => {
-  let state = createInitialSnakeState(20, 20, () => 0.25);
-  state = {
-    ...state,
-    normalFoodsCollected: 29,
-    ratEligibleReached: false,
-    ratSpawnDelayMs: 0,
-  };
+test('Wild Rat follows exact food milestones: 20-30, 40, 50, none after completing 60, and again at 100 (Single Player & Bot Match)', () => {
+  // Verify first target randomizer spans [20, 30]
+  assert.equal(computeFirstRatTargetFoods(() => 0), 20);
+  assert.equal(computeFirstRatTargetFoods(() => 0.5), 25);
+  assert.equal(computeFirstRatTargetFoods(() => 0.999), 30);
 
-  // Even after simulating 60 seconds cleanly BEFORE reaching 30 normal foods, no Rat spawns
+  // Pure milestone progression across 0..105 foods (with firstTargetFoods = 25)
+  assert.equal(getEligibleRatMilestoneIndex(0, 25), null);
+  assert.equal(getEligibleRatMilestoneIndex(19, 25), null);
+  assert.equal(getEligibleRatMilestoneIndex(24, 25), null);
+  assert.equal(getEligibleRatMilestoneIndex(25, 25), 0);
+  assert.equal(getEligibleRatMilestoneIndex(39, 25), 0);
+  assert.equal(getEligibleRatMilestoneIndex(40, 25), 1);
+  assert.equal(getEligibleRatMilestoneIndex(49, 25), 1);
+  assert.equal(getEligibleRatMilestoneIndex(50, 25), 2);
+  assert.equal(getEligibleRatMilestoneIndex(59, 25), 2);
+  for (let f = 60; f <= 99; f++) {
+    assert.equal(
+      getEligibleRatMilestoneIndex(f, 25),
+      null,
+      `Rat must NEVER spawn at food #${f} (60..99 quiet zone)`,
+    );
+  }
+  assert.equal(getEligibleRatMilestoneIndex(100, 25), 3);
+
+  // Test Single Player engine step-by-step across milestones
+  let state = createInitialSnakeState(20, 20, () => 0.5);
+  assert.equal(state.ratFirstTargetFoods, 25);
+  state = { ...state, normalFoodsCollected: 19 };
+
+  // 1. At < 20 foods, even 60s of simulation spawns NO rat
   for (let i = 0; i < 60; i++) {
-    const res = stepSinglePlayerEffects(state, 1_000, () => 0.25);
+    const res = stepSinglePlayerEffects(state, 1_000, () => 0.5);
     state = res.state;
-    assert.equal(state.rat, null, 'Rat must NEVER spawn with < 30 normal foods');
+    assert.equal(state.rat, null, 'Rat must NEVER spawn before 20 normal foods');
   }
 
-  // Place normal food right ahead of head and collect pickup #30
-  const head = state.segments[0];
-  const before20: PlayableSnakeState = {
-    ...state,
-    food: { x: (head.x + 1) % 20, y: head.y },
+  // 2. Reach first milestone inside 20..30 (target = 25) -> exactly 1 Rat spawns
+  state = { ...state, normalFoodsCollected: 25 };
+  const fx25 = stepSinglePlayerEffects(state, 16, () => 0.5);
+  assert.equal(fx25.ratSpawned, true);
+  assert.ok(fx25.state.rat !== null);
+  const rat1Id = fx25.state.rat!.id;
+
+  // Still only 1 concurrent Rat even on further ticks
+  const fx25Next = stepSinglePlayerEffects(fx25.state, 16, () => 0.5);
+  assert.equal(fx25Next.ratSpawned, false);
+  assert.equal(fx25Next.state.rat!.id, rat1Id);
+
+  // Clear Rat #1; eating up to 39 spawns NO second Rat yet
+  state = { ...fx25Next.state, rat: null, normalFoodsCollected: 39 };
+  const fx39 = stepSinglePlayerEffects(state, 1_000, () => 0.5);
+  assert.equal(fx39.ratSpawned, false);
+  assert.equal(fx39.state.rat, null);
+
+  // 3. At 40 foods -> 2nd Rat spawns
+  const fx40 = stepSinglePlayerEffects(
+    { ...fx39.state, normalFoodsCollected: 40 },
+    16,
+    () => 0.5,
+  );
+  assert.equal(fx40.ratSpawned, true);
+  assert.ok(fx40.state.rat !== null);
+
+  // 4. At 50 foods (after Rat #2 clears) -> 3rd Rat spawns
+  const fx50 = stepSinglePlayerEffects(
+    { ...fx40.state, rat: null, normalFoodsCollected: 50 },
+    16,
+    () => 0.5,
+  );
+  assert.equal(fx50.ratSpawned, true);
+  assert.ok(fx50.state.rat !== null);
+
+  // 5. After completing 60 (60..99 foods) -> ZERO rats spawn regardless of elapsed time
+  let quietState: PlayableSnakeState = {
+    ...fx50.state,
+    rat: null,
+    normalFoodsCollected: 60,
   };
-  const tick20 = stepSnakeWithEvents(before20, () => 0.42);
-  assert.equal(tick20.state.normalFoodsCollected, RAT_ELIGIBILITY_THRESHOLD_FOODS);
-  assert.equal(tick20.state.ratEligibleReached, true);
-  assert.equal(
-    tick20.state.rat,
-    null,
-    'Rat must NOT spawn instantaneously/deterministically right at normal food #20',
-  );
-  assert.ok(
-    (tick20.state.ratSpawnDelayMs ?? 0) >= 3_500 &&
-      (tick20.state.ratSpawnDelayMs ?? 0) <= 18_000,
-  );
-
-  // Two different rng seeds produce genuinely different unpredictable post-20 delays
-  const tick20Alt = stepSnakeWithEvents(before20, () => 0.89);
-  assert.notEqual(tick20.state.ratSpawnDelayMs, tick20Alt.state.ratSpawnDelayMs);
-
-  // Fast-forward past the randomized delay -> exactly 1 Rat spawns on valid cell
-  let afterDelay = tick20.state;
-  let spawned = false;
-  for (let i = 0; i < 40; i++) {
-    const fx = stepSinglePlayerEffects(afterDelay, 500, () => 0.42);
-    afterDelay = fx.state;
-    if (fx.ratSpawned) spawned = true;
-    if (afterDelay.rat) break;
+  for (let f = 60; f <= 99; f += 5) {
+    quietState = { ...quietState, normalFoodsCollected: f };
+    const quietFx = stepSinglePlayerEffects(quietState, 5_000, () => 0.5);
+    quietState = quietFx.state;
+    assert.equal(quietFx.ratSpawned, false, `No rat may spawn at food #${f}`);
+    assert.equal(quietState.rat, null);
   }
-  assert.equal(spawned, true);
-  assert.ok(afterDelay.rat !== null);
 
-  // Continuing steps keeps max 1 Rat (never spawns a 2nd concurrent Rat)
-  const spawnedRatId = afterDelay.rat!.id;
-  const follow = stepSinglePlayerEffects(afterDelay, 500, () => 0.42);
-  if (follow.state.rat) {
-    assert.equal(follow.state.rat.id, spawnedRatId);
-  }
+  // 6. At 100 foods -> Rat spawns again!
+  const fx100 = stepSinglePlayerEffects(
+    { ...quietState, normalFoodsCollected: 100 },
+    16,
+    () => 0.5,
+  );
+  assert.equal(fx100.ratSpawned, true);
+  assert.ok(fx100.state.rat !== null);
+
+  // Also verify shouldSpawnMilestoneRat helper blocks skipped pre-60 milestones once 60 is completed
+  assert.equal(shouldSpawnMilestoneRat(62, 25, 0).spawn, false);
+  assert.equal(shouldSpawnMilestoneRat(100, 25, 0).spawn, true);
 });
 
 test('Wild Rat roams smoothly step-by-step, catch grants +10 growth/score without inflating normalFoodsCollected, +1.5x speed boost, & 10s independent protection', () => {
@@ -815,29 +861,51 @@ test('Exclusive Legendary Infinite Magnet continuously attracts nearby food in B
   assert.equal(getPowerUpHudRatios(adv.state.snakes[0]).magnet, 0);
 });
 
-test('Random Shield Spawn System uses unpredictable min/max delays independent of food counts', () => {
+test('Rare Shield Spawn System requires minimum food threshold and long unpredictable min/max delays', () => {
   const initMin = computeInitialShieldDelayMs(() => 0);
   const initMax = computeInitialShieldDelayMs(() => 1);
   assert.equal(initMin, SHIELD_INITIAL_MIN_DELAY_MS);
   assert.equal(initMax, SHIELD_INITIAL_MAX_DELAY_MS);
-  assert.ok(initMax > initMin);
+  assert.ok(initMin >= 30_000 && initMax > initMin);
 
   const cdMin = computeShieldCooldownMs(() => 0);
   const cdMax = computeShieldCooldownMs(() => 1);
   assert.equal(cdMin, SHIELD_MIN_COOLDOWN_MS);
   assert.equal(cdMax, SHIELD_MAX_COOLDOWN_MS);
-  assert.ok(cdMax > cdMin);
+  assert.ok(cdMin >= 40_000 && cdMax > cdMin);
 
-  // Even at 0 foods collected, Shields spawn only via their own random timer, never immediately at start
-  const initial = createInitialSnakeState(22, 22, () => 0.5);
+  // Below SHIELD_THRESHOLD_FOODS (15), Shields strictly NEVER spawn even after 90s elapsed
+  let earlyState = createInitialSnakeState(22, 22, () => 0.5);
+  earlyState = { ...earlyState, normalFoodsCollected: SHIELD_THRESHOLD_FOODS - 1 };
   assert.ok(
-    (initial.shieldSpawnTimerMs ?? 0) >= SHIELD_INITIAL_MIN_DELAY_MS &&
-      (initial.shieldSpawnTimerMs ?? 0) <= SHIELD_INITIAL_MAX_DELAY_MS,
+    (earlyState.shieldSpawnTimerMs ?? 0) >= SHIELD_INITIAL_MIN_DELAY_MS &&
+      (earlyState.shieldSpawnTimerMs ?? 0) <= SHIELD_INITIAL_MAX_DELAY_MS,
   );
-  const beforeDelay = stepSinglePlayerEffects(initial, 5_000, () => 0.5);
+  for (let i = 0; i < 90; i++) {
+    const res = stepSinglePlayerEffects(earlyState, 1_000, () => 0.5);
+    earlyState = res.state;
+    assert.equal(
+      (earlyState.powerUps ?? []).filter((p) => p.kind === 'shield').length,
+      0,
+      'Shield must NOT spawn before SHIELD_THRESHOLD_FOODS',
+    );
+  }
+
+  // Once >= SHIELD_THRESHOLD_FOODS, Shield only spawns after waiting through its long randomized delay
+  let eligibleState = createInitialSnakeState(22, 22, () => 0.5);
+  eligibleState = { ...eligibleState, normalFoodsCollected: SHIELD_THRESHOLD_FOODS };
+  const beforeDelay = stepSinglePlayerEffects(eligibleState, 10_000, () => 0.5);
   assert.equal(
     (beforeDelay.state.powerUps ?? []).filter((p) => p.kind === 'shield').length,
     0,
+  );
+  let afterLongWait = beforeDelay.state;
+  for (let i = 0; i < 5; i++) {
+    afterLongWait = stepSinglePlayerEffects(afterLongWait, 10_000, () => 0.5).state;
+  }
+  assert.equal(
+    (afterLongWait.powerUps ?? []).filter((p) => p.kind === 'shield').length,
+    1,
   );
 });
 
@@ -965,7 +1033,7 @@ test('Collecting or expiring a Shield resets min/max cooldown and never triggers
       (botPickup.shieldSpawnTimerMs ?? 0) <= SHIELD_MAX_COOLDOWN_MS,
   );
 
-  // Verify Magnet still spawns independently via stepArenaPowerUpProps when >= 10 foods collected
+  // Verify Magnet still spawns independently when >= 10 foods collected while Shield stays gated (< 15 foods)
   const magnetStep = stepArenaPowerUpProps({
     cols: 24,
     rows: 24,
@@ -973,7 +1041,7 @@ test('Collecting or expiring a Shield resets min/max cooldown and never triggers
     powerUps: [],
     nextPowerUpId: 30,
     powerUpSpawnTimerMs: 500,
-    shieldSpawnTimerMs: 25_000,
+    shieldSpawnTimerMs: 0,
     lastShieldSpawnPoint: null,
     anySnakeHasActiveShield: false,
     normalFoodsCollected: 12,
@@ -983,6 +1051,66 @@ test('Collecting or expiring a Shield resets min/max cooldown and never triggers
   });
   assert.equal(magnetStep.powerUps.filter((p) => p.kind === 'magnet').length, 1);
   assert.equal(magnetStep.powerUps.filter((p) => p.kind === 'shield').length, 0);
+});
+
+test('Bot Match Wild Rat enforces 20-30, 40, 50, quiet 60-99, and 100 milestones', () => {
+  let match = createInitialBotMatch(24, 24, 1, () => 0.5, 'medium', 'classic-blue');
+  assert.equal(match.ratFirstTargetFoods, 25);
+
+  // Below 20: no rat
+  match = { ...match, normalFoodsCollected: 19 };
+  const adv19 = advanceBotMatch(match, 200, 132, 132, () => 0.5);
+  assert.equal(adv19.state.rat, null);
+
+  // At 25 (20..30 window): Rat #1 spawns
+  const adv25 = advanceBotMatch(
+    { ...adv19.state, normalFoodsCollected: 25 },
+    50,
+    132,
+    132,
+    () => 0.5,
+  );
+  assert.ok(adv25.state.rat !== null);
+  assert.equal(adv25.ratEvents.some((e) => e.type === 'spawned'), true);
+
+  // At 40 & 50: Rat #2 and #3 spawn when arena rat slot is clear
+  const adv40 = advanceBotMatch(
+    { ...adv25.state, rat: null, normalFoodsCollected: 40 },
+    50,
+    132,
+    132,
+    () => 0.5,
+  );
+  assert.ok(adv40.state.rat !== null);
+
+  const adv50 = advanceBotMatch(
+    { ...adv40.state, rat: null, normalFoodsCollected: 50 },
+    50,
+    132,
+    132,
+    () => 0.5,
+  );
+  assert.ok(adv50.state.rat !== null);
+
+  // At 60..99: no rat spawns
+  const adv75 = advanceBotMatch(
+    { ...adv50.state, rat: null, normalFoodsCollected: 75 },
+    5_000,
+    132,
+    132,
+    () => 0.5,
+  );
+  assert.equal(adv75.state.rat, null);
+
+  // At 100: Rat #4 spawns
+  const adv100 = advanceBotMatch(
+    { ...adv75.state, normalFoodsCollected: 100 },
+    50,
+    132,
+    132,
+    () => 0.5,
+  );
+  assert.ok(adv100.state.rat !== null);
 });
 
 

@@ -1,13 +1,13 @@
 import { pickBalancedFoodType } from './foods';
 import {
   applyRatCatchRewards,
-  computeInitialRatDelayMs,
+  computeFirstRatTargetFoods,
   computeInitialShieldDelayMs,
   computeShieldCooldownMs,
-  computeSubsequentRatDelayMs,
   decaySnakeEffectTimers,
   ETERNAL_SHIELD_COOLDOWN_MS,
   ETERNAL_SHIELD_FLASH_MS,
+  getEligibleRatMilestoneIndex,
   grantPowerUpEffect,
   isEternalShieldReady,
   isSnakeProtected,
@@ -17,6 +17,7 @@ import {
   POWERUP_INITIAL_SPAWN_DELAY_MS,
   RAT_ELIGIBILITY_THRESHOLD_FOODS,
   RAT_REWARD_FOOD_COUNT,
+  shouldSpawnMilestoneRat,
   stepArenaPowerUpProps,
   spawnWildRatEntity,
   stepWildRatMovement,
@@ -263,6 +264,8 @@ export function createInitialSnakeState(
     nextRatId: 1,
     ratEligibleReached: false,
     ratSpawnDelayMs: 0,
+    ratFirstTargetFoods: computeFirstRatTargetFoods(rng),
+    ratCompletedMilestoneIndex: -1,
   };
 }
 
@@ -590,6 +593,10 @@ export function stepSnakeWithEvents(
       ...workingState,
       pendingGrowth: nextPendingGrowth,
     });
+    const currentMilestoneIdx = getEligibleRatMilestoneIndex(
+      workingState.normalFoodsCollected ?? 0,
+      workingState.ratFirstTargetFoods ?? 25,
+    );
     workingState = {
       ...workingState,
       score: ratRewarded.score,
@@ -599,17 +606,21 @@ export function stepSnakeWithEvents(
       ratBonusFoods: (state.ratBonusFoods ?? 0) + RAT_REWARD_FOOD_COUNT,
       ratsCaught: (state.ratsCaught ?? 0) + 1,
       rat: null,
-      ratSpawnDelayMs: computeSubsequentRatDelayMs(rng),
+      ratSpawnDelayMs: 0,
+      ratCompletedMilestoneIndex: Math.max(
+        workingState.ratCompletedMilestoneIndex ?? -1,
+        currentMilestoneIdx ?? -1,
+      ),
     };
   }
 
-  // Crossed >= 30 normal food threshold? Arm unpredictable randomized spawn timer
+  // Track eligibility once >= 20 normal foods are collected
   if (
     !workingState.ratEligibleReached &&
     (workingState.normalFoodsCollected ?? 0) >= RAT_ELIGIBILITY_THRESHOLD_FOODS
   ) {
     workingState.ratEligibleReached = true;
-    workingState.ratSpawnDelayMs = computeInitialRatDelayMs(rng);
+    workingState.ratSpawnDelayMs = 0;
   }
 
   let nextFoodsList = resolvedFoods.foods;
@@ -685,6 +696,7 @@ export interface SinglePlayerEffectsResult {
   state: PlayableSnakeState;
   magnetAteFoodPoint: GridPoint | null;
   magnetAteFoodKind: NaturalFoodId | null;
+  magnetAteFoodCount: number;
   caughtRatPoint: GridPoint | null;
   ratSpawned: boolean;
   hudScoreChanged: boolean;
@@ -708,6 +720,7 @@ export function stepSinglePlayerEffects(
       state,
       magnetAteFoodPoint: null,
       magnetAteFoodKind: null,
+      magnetAteFoodCount: 0,
       caughtRatPoint: null,
       ratSpawned: false,
       hudScoreChanged: false,
@@ -717,6 +730,7 @@ export function stepSinglePlayerEffects(
   let curr: PlayableSnakeState = decaySnakeEffectTimers(state, dtMs);
   let magnetAteFoodPoint: GridPoint | null = null;
   let magnetAteFoodKind: NaturalFoodId | null = null;
+  let magnetAteFoodCount = 0;
   let caughtRatPoint: GridPoint | null = null;
   let ratSpawned = false;
   let hudScoreChanged = false;
@@ -843,6 +857,7 @@ export function stepSinglePlayerEffects(
       for (const eaten of eatenItems) {
         magnetAteFoodPoint = { ...head };
         magnetAteFoodKind = eaten.foodKind;
+        magnetAteFoodCount += 1;
         hudScoreChanged = true;
         nextNormalCount += countDelta;
         nextScore += rewardDelta;
@@ -850,7 +865,7 @@ export function stepSinglePlayerEffects(
 
         if (!ratEligible && nextNormalCount >= RAT_ELIGIBILITY_THRESHOLD_FOODS) {
           ratEligible = true;
-          ratDelay = computeInitialRatDelayMs(rng);
+          ratDelay = 0;
         }
 
         const spawnRes = spawnDoubleNormalFoods(
@@ -891,7 +906,7 @@ export function stepSinglePlayerEffects(
     }
   }
 
-  // 3. Wild Rat spawning (strictly ONLY after >= 30 normal foods + randomized delay) & roaming
+  // 3. Food-milestone Wild Rat spawning (20-30, 40, 50, none in 60-99, 100) & smooth roaming
   if (curr.rat) {
     const movedRat = stepWildRatMovement(
       curr.rat,
@@ -903,10 +918,18 @@ export function stepSinglePlayerEffects(
     );
 
     if (!movedRat) {
+      const currentMilestoneIdx = getEligibleRatMilestoneIndex(
+        curr.normalFoodsCollected ?? 0,
+        curr.ratFirstTargetFoods ?? 25,
+      );
       curr = {
         ...curr,
         rat: null,
-        ratSpawnDelayMs: computeSubsequentRatDelayMs(rng),
+        ratSpawnDelayMs: 0,
+        ratCompletedMilestoneIndex: Math.max(
+          curr.ratCompletedMilestoneIndex ?? -1,
+          currentMilestoneIdx ?? -1,
+        ),
       };
     } else if (
       head &&
@@ -923,22 +946,31 @@ export function stepSinglePlayerEffects(
       caughtRatPoint = { ...head };
       hudScoreChanged = true;
       const rewarded = applyRatCatchRewards(curr);
+      const currentMilestoneIdx = getEligibleRatMilestoneIndex(
+        curr.normalFoodsCollected ?? 0,
+        curr.ratFirstTargetFoods ?? 25,
+      );
       curr = {
         ...rewarded,
         rat: null,
         ratBonusFoods: (curr.ratBonusFoods ?? 0) + RAT_REWARD_FOOD_COUNT,
         ratsCaught: (curr.ratsCaught ?? 0) + 1,
-        ratSpawnDelayMs: computeSubsequentRatDelayMs(rng),
+        ratSpawnDelayMs: 0,
+        ratCompletedMilestoneIndex: Math.max(
+          curr.ratCompletedMilestoneIndex ?? -1,
+          currentMilestoneIdx ?? -1,
+        ),
       };
     } else {
       curr = { ...curr, rat: movedRat };
     }
-  } else if (
-    curr.ratEligibleReached &&
-    (curr.normalFoodsCollected ?? 0) >= RAT_ELIGIBILITY_THRESHOLD_FOODS
-  ) {
-    const nextDelay = (curr.ratSpawnDelayMs ?? 0) - dtMs;
-    if (nextDelay <= 0) {
+  } else {
+    const milestone = shouldSpawnMilestoneRat(
+      curr.normalFoodsCollected ?? 0,
+      curr.ratFirstTargetFoods ?? 25,
+      curr.ratCompletedMilestoneIndex ?? -1,
+    );
+    if (milestone.spawn && milestone.milestoneIndex !== null) {
       const nextRatId = curr.nextRatId ?? 1;
       const spawnedRat = spawnWildRatEntity(
         curr.cols,
@@ -955,13 +987,11 @@ export function stepSinglePlayerEffects(
           ...curr,
           rat: spawnedRat,
           nextRatId: nextRatId + 1,
+          ratEligibleReached: true,
           ratSpawnDelayMs: 0,
+          ratCompletedMilestoneIndex: milestone.milestoneIndex,
         };
-      } else {
-        curr = { ...curr, ratSpawnDelayMs: 4_000 };
       }
-    } else {
-      curr = { ...curr, ratSpawnDelayMs: nextDelay };
     }
   }
 
@@ -969,6 +999,7 @@ export function stepSinglePlayerEffects(
     state: curr,
     magnetAteFoodPoint,
     magnetAteFoodKind,
+    magnetAteFoodCount,
     caughtRatPoint,
     ratSpawned,
     hudScoreChanged,

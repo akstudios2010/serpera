@@ -21,10 +21,11 @@ export const POWERUP_RESPAWN_MIN_MS = 9_000;
 export const POWERUP_RESPAWN_MAX_MS = 15_000;
 export const MAX_ACTIVE_POWERUPS = 2;
 
-export const SHIELD_INITIAL_MIN_DELAY_MS = 14_000;
-export const SHIELD_INITIAL_MAX_DELAY_MS = 32_000;
-export const SHIELD_MIN_COOLDOWN_MS = 22_000;
-export const SHIELD_MAX_COOLDOWN_MS = 46_000;
+export const SHIELD_THRESHOLD_FOODS = 15;
+export const SHIELD_INITIAL_MIN_DELAY_MS = 32_000;
+export const SHIELD_INITIAL_MAX_DELAY_MS = 56_000;
+export const SHIELD_MIN_COOLDOWN_MS = 45_000;
+export const SHIELD_MAX_COOLDOWN_MS = 78_000;
 export const SHIELD_MAX_ACTIVE = 1;
 export const SHIELD_MIN_SEPARATION_CELLS = 6;
 
@@ -37,9 +38,15 @@ export const MAGNET_COLLECT_DISTANCE_CELLS = 0.62;
 
 export const MAGNET_THRESHOLD_FOODS = 10;
 export const SPEED_THRESHOLD_FOODS = 20;
-export const RAT_ELIGIBILITY_THRESHOLD_FOODS = 30;
+export const RAT_FIRST_MIN_FOODS = 20;
+export const RAT_FIRST_MAX_FOODS = 30;
+export const RAT_SECOND_MILESTONE_FOODS = 40;
+export const RAT_THIRD_MILESTONE_FOODS = 50;
+export const RAT_QUIET_START_FOODS = 60;
+export const RAT_CENTURY_FOODS = 100;
+export const RAT_ELIGIBILITY_THRESHOLD_FOODS = RAT_FIRST_MIN_FOODS;
 export const RAT_STEP_INTERVAL_MS = 235;
-export const RAT_LIFETIME_MS = 26_000;
+export const RAT_LIFETIME_MS = 18_000;
 export const RAT_REWARD_FOOD_COUNT = 10;
 export const RAT_SPEED_MULTIPLIER = 1.5;
 export const SPEED_BOOST_MULTIPLIER = 1.5;
@@ -233,8 +240,74 @@ export function computeShieldCooldownMs(rng: () => number = Math.random): number
 }
 
 /**
- * Computes an unpredictable randomized delay after the 20-food threshold is crossed
- * (never deterministic right at the 20th pickup).
+ * Picks an unpredictable first Wild Rat milestone food count within [20, 30].
+ */
+export function computeFirstRatTargetFoods(rng: () => number = Math.random): number {
+  const t = Math.max(0, Math.min(0.9999999, rng()));
+  return Math.min(
+    RAT_FIRST_MAX_FOODS,
+    RAT_FIRST_MIN_FOODS +
+      Math.floor(t * (RAT_FIRST_MAX_FOODS - RAT_FIRST_MIN_FOODS + 1)),
+  );
+}
+
+/**
+ * Resolves the highest eligible Wild Rat food milestone for `normalFoodsCollected`:
+ * - 0..19 foods: null (never spawns)
+ * - 20..30 foods: Rat #1 (at `firstTargetFoods` in [20, 30])
+ * - 40 foods: Rat #2
+ * - 50 foods: Rat #3
+ * - 60..99 foods: null (no rat spawns after completing 60)
+ * - 100 foods: Rat #4 (then repeats in subsequent 100-food cycles: 120..130, 140, 150, quiet 160..199, 200...)
+ */
+export function getEligibleRatMilestoneIndex(
+  normalFoodsCollected: number,
+  firstTargetFoods = 25,
+): number | null {
+  const foods = Math.max(0, Math.floor(normalFoodsCollected));
+  const clampedFirst = Math.max(
+    RAT_FIRST_MIN_FOODS,
+    Math.min(RAT_FIRST_MAX_FOODS, Math.floor(firstTargetFoods)),
+  );
+  const century = Math.floor(foods / RAT_CENTURY_FOODS);
+  const inCentury = foods % RAT_CENTURY_FOODS;
+
+  if (inCentury >= RAT_QUIET_START_FOODS) {
+    return null;
+  }
+
+  const baseIdx = century * 4;
+  let milestoneIdx: number | null = century >= 1 ? baseIdx - 1 : null;
+
+  if (inCentury >= RAT_THIRD_MILESTONE_FOODS) {
+    milestoneIdx = baseIdx + 2;
+  } else if (inCentury >= RAT_SECOND_MILESTONE_FOODS) {
+    milestoneIdx = baseIdx + 1;
+  } else if (inCentury >= clampedFirst) {
+    milestoneIdx = baseIdx;
+  }
+
+  return milestoneIdx;
+}
+
+export function shouldSpawnMilestoneRat(
+  normalFoodsCollected: number,
+  firstTargetFoods: number,
+  completedMilestoneIndex: number,
+): { spawn: boolean; milestoneIndex: number | null } {
+  const eligible = getEligibleRatMilestoneIndex(
+    normalFoodsCollected,
+    firstTargetFoods,
+  );
+  if (eligible === null || eligible <= completedMilestoneIndex) {
+    return { spawn: false, milestoneIndex: null };
+  }
+  return { spawn: true, milestoneIndex: eligible };
+}
+
+/**
+ * Legacy helper retained for compatibility; milestone-based Wild Rats spawn via
+ * `shouldSpawnMilestoneRat` as soon as each food threshold is reached.
  */
 export function computeInitialRatDelayMs(rng: () => number = Math.random): number {
   const t = Math.max(0, Math.min(1, rng()));
@@ -482,7 +555,10 @@ export function stepArenaPowerUpProps(
   } else if (hasShieldOnMap) {
     // Hold cooldown above minimum while a Shield is already present on the arena
     nextShieldTimerMs = Math.max(SHIELD_MIN_COOLDOWN_MS, nextShieldTimerMs);
-  } else if (!anySnakeHasActiveShield) {
+  } else if (
+    normalFoodsCollected >= SHIELD_THRESHOLD_FOODS &&
+    !anySnakeHasActiveShield
+  ) {
     nextShieldTimerMs = nextShieldTimerMs - dtMs;
     if (nextShieldTimerMs <= 0) {
       const spawnedShield = spawnShieldPowerUpProp(

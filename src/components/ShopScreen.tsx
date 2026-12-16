@@ -44,6 +44,7 @@ import {
   getShopItem,
   getShopSkinsByCategory,
   getSkinsByCategory,
+  VISUAL_EFFECT_CATALOG,
   type CosmeticTier,
   type ShopBgFilterId,
   type ShopCatalogItem,
@@ -697,8 +698,18 @@ function EffectPreviewCanvas({
 
     let rafId = 0;
     let lastMs = performance.now();
+    let lastDrawMs = 0;
     let sinceBurst = 0;
     const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      if (document.hidden) {
+        lastMs = now;
+        return;
+      }
+      if (lastDrawMs > 0 && now - lastDrawMs < 32) {
+        return;
+      }
+      lastDrawMs = now;
       const dtSec = Math.min(0.05, Math.max(0.001, (now - lastMs) / 1000));
       lastMs = now;
       sinceBurst += dtSec;
@@ -707,7 +718,6 @@ function EffectPreviewCanvas({
         spawnVisual();
       }
       renderFrame(now, dtSec, sinceBurst);
-      rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
@@ -1066,7 +1076,8 @@ export function ShopScreen({
   };
 
   // Hub summary counts
-  const totalEffectsCatalogCount = SOUND_EFFECTS.length + 15 + SOUND_PACKS.length;
+  const totalEffectsCatalogCount =
+    SOUND_EFFECTS.length + VISUAL_EFFECT_CATALOG.length + SOUND_PACKS.length;
   const totalOwnedEffectsCount =
     (saveData.ownedSoundEffects?.length ?? 8) +
     (saveData.ownedVisualEffects?.length ?? 3) +

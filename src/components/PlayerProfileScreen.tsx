@@ -26,6 +26,8 @@ export function PlayerProfileScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
+  const handleSaveRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     setDraftName(playerName);
@@ -50,8 +52,30 @@ export function PlayerProfileScreen({
     setDraftName(check.trimmed);
     onSaveName(check.trimmed);
     setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 1800);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      savedTimerRef.current = null;
+      setSavedNotice(false);
+    }, 1800);
   };
+
+  handleSaveRef.current = handleSave;
+
+  useEffect(() => {
+    const onExternalSave = () => {
+      handleSaveRef.current();
+    };
+    window.addEventListener('snake-trigger-profile-save', onExternalSave);
+    return () => {
+      window.removeEventListener('snake-trigger-profile-save', onExternalSave);
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   return (
     <main className="fixed inset-0 z-10 flex items-center justify-center px-5 py-6 pointer-events-none">

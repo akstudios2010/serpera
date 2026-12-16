@@ -1,28 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CalendarCheck2,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Coins,
   Crown,
+  Disc3,
   Flame,
-  Gift,
   Image,
   Lock,
   Magnet,
   Music,
-  Package,
   Palette,
   Pause,
   Play,
   Shield,
   Sliders,
   Sparkles,
+  TrendingUp,
   Volume2,
   VolumeX,
   Wallet,
+  X,
   Zap,
 } from 'lucide-react';
 import { SFX_ORDER, VFX_ORDER } from '../game/customizationNav';
@@ -35,7 +37,7 @@ import {
   stepParticlePool,
 } from '../game/particles';
 import { drawSparkParticles } from '../game/renderer';
-import type { ShopCategory } from '../game/shopCatalog';
+import { getShopItem, type ShopCategory } from '../game/shopCatalog';
 import { getSkinById } from '../game/skins';
 import { SOUND_EFFECTS } from '../game/soundEffects';
 import type {
@@ -71,6 +73,7 @@ import {
   type WalletSectionId,
   type WalletSkinFilter,
 } from '../game/walletNav';
+import { WorldCollectibleLogo } from './ChestLogos';
 import { CoinBadge, SnakeCoinIcon } from './CoinBadge';
 import { BackgroundPreviewCanvas, SkinPreviewCanvas } from './CustomizationHub';
 
@@ -389,8 +392,18 @@ function ParticlePreviewCanvas({
 
     let rafId = 0;
     let lastMs = performance.now();
+    let lastDrawMs = 0;
 
     const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      if (document.hidden) {
+        lastMs = now;
+        return;
+      }
+      if (lastDrawMs > 0 && now - lastDrawMs < 32) {
+        return;
+      }
+      lastDrawMs = now;
       const dt = Math.min(0.05, Math.max(0.008, (now - lastMs) / 1000));
       lastMs = now;
       timerRef.current += dt;
@@ -437,8 +450,6 @@ function ParticlePreviewCanvas({
         intensity,
       );
       ctx.restore();
-
-      rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
@@ -491,6 +502,22 @@ export function WalletScreen({
   const settings = saveData.settings;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const [deckCardIdx, setDeckCardIdx] = useState<number>(0);
+  const [showBalanceDetails, setShowBalanceDetails] = useState<boolean>(false);
+  const deckDragStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!showBalanceDetails) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowBalanceDetails(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [showBalanceDetails]);
 
   const skinsCatalog = useMemo(() => getWalletSkinsCatalog(saveData), [saveData]);
   const filteredIndexedSkins = useMemo(
@@ -2197,374 +2224,661 @@ export function WalletScreen({
           </div>
         )}
 
-        {/* ===================== TAB 5: MONEY ===================== */}
-        {activeSection === 'money' && (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div
-              ref={scrollContainerRef}
-              className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4"
-            >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* 1. Currency Statistics */}
-                <section
-                  data-testid="wallet-money-currency"
-                  data-kb-focused={
-                    focusZone === 'content' && moneySection === 0 ? 'true' : undefined
-                  }
-                  onClick={() => onMoneySectionChange(0)}
-                  className={`rounded-2xl border p-4 transition-all cursor-pointer md:col-span-2 ${
-                    focusZone === 'content' && moneySection === 0
-                      ? 'border-amber-300/80 bg-gradient-to-r from-amber-500/15 via-[#0d1628] to-cyan-500/10'
-                      : 'border-white/12 bg-white/[0.03] hover:border-white/25'
-                  } ${focusRing(focusZone === 'content' && moneySection === 0)}`}
-                >
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <SnakeCoinIcon className="h-5 w-5" />
-                      <h3 className="text-sm font-black uppercase tracking-[0.12em] text-amber-200">
-                        Currency Statistics
-                      </h3>
-                    </div>
-                    <span className="font-mono text-[10px] uppercase text-neutral-400">
-                      Live Persistent Ledger
-                    </span>
-                  </div>
-                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="rounded-xl border border-amber-300/30 bg-[#070e1c] p-3">
-                      <div className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-400">
-                        Total Coins Available
-                      </div>
-                      <div
-                        data-testid="money-stat-coins-available"
-                        className="mt-1 flex items-center gap-2 text-2xl font-black text-amber-300 tabular-nums"
-                      >
-                        <SnakeCoinIcon className="h-5 w-5 shrink-0" />
-                        <span>{moneyStats.currency.coinsAvailable.toLocaleString()}</span>
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-emerald-400/25 bg-[#070e1c] p-3">
-                      <div className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-400">
-                        Total Coins Earned
-                      </div>
-                      <div
-                        data-testid="money-stat-coins-earned"
-                        className="mt-1 text-2xl font-black text-emerald-300 tabular-nums"
-                      >
-                        +{moneyStats.currency.totalCoinsEarned.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-rose-400/25 bg-[#070e1c] p-3">
-                      <div className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-400">
-                        Total Coins Spent
-                      </div>
-                      <div
-                        data-testid="money-stat-coins-spent"
-                        className="mt-1 text-2xl font-black text-rose-300 tabular-nums"
-                      >
-                        {moneyStats.currency.totalCoinsSpent.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-                </section>
+        {/* ===================== TAB 5: MONEY (CARD-BASED CREATIVE WALLET) ===================== */}
+        {activeSection === 'money' && (() => {
+          const deckCards = [
+            {
+              id: 'balance',
+              label: 'Available Coins',
+              value: moneyStats.currency.coinsAvailable.toLocaleString(),
+              valueColor: 'text-amber-300',
+              accentBorder: 'border-amber-400/40',
+              accentBg: 'from-[#171619] via-[#0B1222] to-[#080D18]',
+              statTestId: 'money-stat-coins-available',
+              badge: 'Active Wallet',
+              icon: <Coins className="h-5 w-5 text-amber-300" aria-hidden="true" />,
+            },
+            {
+              id: 'earned',
+              label: 'Total Coins Earned',
+              value: `+${moneyStats.currency.totalCoinsEarned.toLocaleString()}`,
+              valueColor: 'text-emerald-300',
+              accentBorder: 'border-emerald-400/40',
+              accentBg: 'from-[#0D1A1C] via-[#0B1222] to-[#080D18]',
+              statTestId: 'money-stat-coins-earned',
+              badge: 'Lifetime Gain',
+              icon: <TrendingUp className="h-5 w-5 text-emerald-300" aria-hidden="true" />,
+            },
+            {
+              id: 'spent',
+              label: 'Total Coins Spent',
+              value: moneyStats.currency.totalCoinsSpent.toLocaleString(),
+              valueColor: 'text-rose-300',
+              accentBorder: 'border-rose-400/40',
+              accentBg: 'from-[#191019] via-[#0B1222] to-[#080D18]',
+              statTestId: 'money-stat-coins-spent',
+              badge: 'Shop Purchases',
+              icon: <Wallet className="h-5 w-5 text-rose-300" aria-hidden="true" />,
+            },
+          ] as const;
 
-                {/* 2. Mystery Box Statistics */}
-                <section
-                  data-testid="wallet-money-mystery-boxes"
-                  data-kb-focused={
-                    focusZone === 'content' && moneySection === 1 ? 'true' : undefined
-                  }
-                  onClick={() => onMoneySectionChange(1)}
-                  className={`rounded-2xl border p-4 transition-all cursor-pointer ${
-                    focusZone === 'content' && moneySection === 1
-                      ? 'border-purple-300/80 bg-purple-500/14'
-                      : 'border-white/12 bg-white/[0.03] hover:border-white/25'
-                  } ${focusRing(focusZone === 'content' && moneySection === 1)}`}
-                >
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Gift className="h-4 w-4 text-purple-300" aria-hidden="true" />
-                      <h3 className="text-xs font-black uppercase tracking-[0.12em] text-purple-200">
-                        Mystery Box Statistics
-                      </h3>
-                    </div>
-                    {moneyStats.mysteryBoxes.unopenedPending > 0 && (
-                      <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums">
-                        {moneyStats.mysteryBoxes.unopenedPending} Unopened
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2.5">
-                    <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-neutral-400">
-                        Total Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-boxes-total"
-                        className="mt-0.5 text-lg font-black text-white tabular-nums"
-                      >
-                        {moneyStats.mysteryBoxes.totalOpened}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-sky-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-sky-300">
-                        Normal Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-boxes-normal"
-                        className="mt-0.5 text-lg font-black text-sky-200 tabular-nums"
-                      >
-                        {moneyStats.mysteryBoxes.normalOpened}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-purple-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-purple-300">
-                        Epic Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-boxes-epic"
-                        className="mt-0.5 text-lg font-black text-purple-200 tabular-nums"
-                      >
-                        {moneyStats.mysteryBoxes.epicOpened}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-amber-400/25 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-amber-300">
-                        Premium Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-boxes-premium"
-                        className="mt-0.5 text-lg font-black text-amber-200 tabular-nums"
-                      >
-                        {moneyStats.mysteryBoxes.premiumOpened}
-                      </div>
-                    </div>
-                  </div>
-                </section>
+          const activeDeckIdx = ((deckCardIdx % deckCards.length) + deckCards.length) % deckCards.length;
+          const stepDeck = (delta: -1 | 1) => {
+            setDeckCardIdx((prev) => (prev + delta + deckCards.length) % deckCards.length);
+          };
 
-                {/* 3. Chest Statistics */}
-                <section
-                  data-testid="wallet-money-chests"
-                  data-kb-focused={
-                    focusZone === 'content' && moneySection === 2 ? 'true' : undefined
-                  }
-                  onClick={() => onMoneySectionChange(2)}
-                  className={`rounded-2xl border p-4 transition-all cursor-pointer ${
-                    focusZone === 'content' && moneySection === 2
-                      ? 'border-amber-300/80 bg-amber-500/14'
-                      : 'border-white/12 bg-white/[0.03] hover:border-white/25'
-                  } ${focusRing(focusZone === 'content' && moneySection === 2)}`}
-                >
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Package className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                      <h3 className="text-xs font-black uppercase tracking-[0.12em] text-amber-200">
-                        Chest Statistics
-                      </h3>
-                    </div>
-                    {moneyStats.mysteryBoxes.unopenedPending > 0 && (
-                      <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums">
-                        {moneyStats.mysteryBoxes.unopenedPending} Unopened
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2.5">
-                    <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-neutral-400">
-                        Total Chests Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-chests-total"
-                        className="mt-0.5 text-lg font-black text-white tabular-nums"
-                      >
-                        {moneyStats.chests.totalOpened}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-sky-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-sky-300">
-                        Normal Chests Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-chests-normal"
-                        className="mt-0.5 text-lg font-black text-sky-200 tabular-nums"
-                      >
-                        {moneyStats.chests.normalOpened}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-purple-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-purple-300">
-                        Epic Chests Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-chests-epic"
-                        className="mt-0.5 text-lg font-black text-purple-200 tabular-nums"
-                      >
-                        {moneyStats.chests.epicOpened}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-amber-400/25 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-amber-300">
-                        Premium Chests Opened
-                      </div>
-                      <div
-                        data-testid="money-stat-chests-premium"
-                        className="mt-0.5 text-lg font-black text-amber-200 tabular-nums"
-                      >
-                        {moneyStats.chests.premiumOpened}
-                      </div>
-                    </div>
-                  </div>
-                </section>
+          const ledgerEntries = [
+            ...saveData.rewardTransactions.map((tx) => ({
+              id: tx.id,
+              title: tx.label,
+              meta: `${tx.dateKey} · ${tx.source.replace(/_/g, ' ')}`,
+              amount: tx.amount,
+              positive: true,
+              timestamp: tx.timestamp,
+            })),
+            ...saveData.purchaseHistory.map((p, idx) => {
+              const catalogItem = getShopItem(p.category, p.itemId);
+              const ts = Number.isFinite(p.timestamp) ? p.timestamp : 0;
+              return {
+                id: `pur-${p.itemId}-${ts}-${idx}`,
+                title: `Purchased ${catalogItem?.name ?? p.itemId}`,
+                meta: `${new Date(ts).toISOString().slice(0, 10)} · ${p.category}`,
+                amount: p.price,
+                positive: false,
+                timestamp: ts,
+              };
+            }),
+          ]
+            .sort((a, b) => b.timestamp - a.timestamp)
+            .slice(0, 30);
 
-                {/* 4. Daily Rewards Statistics */}
-                <section
-                  data-testid="wallet-money-daily"
-                  data-kb-focused={
-                    focusZone === 'content' && moneySection === 3 ? 'true' : undefined
-                  }
-                  onClick={() => onMoneySectionChange(3)}
-                  className={`rounded-2xl border p-4 transition-all cursor-pointer ${
-                    focusZone === 'content' && moneySection === 3
-                      ? 'border-emerald-300/80 bg-emerald-500/14'
-                      : 'border-white/12 bg-white/[0.03] hover:border-white/25'
-                  } ${focusRing(focusZone === 'content' && moneySection === 3)}`}
-                >
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Flame className="h-4 w-4 text-emerald-300" aria-hidden="true" />
-                      <h3 className="text-xs font-black uppercase tracking-[0.12em] text-emerald-200">
-                        Daily Rewards Statistics
-                      </h3>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2.5">
-                    <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-neutral-400">
-                        Daily Rewards Collected
-                      </div>
-                      <div
-                        data-testid="money-stat-daily-collected"
-                        className="mt-0.5 text-lg font-black text-white tabular-nums"
-                      >
-                        {moneyStats.dailyRewards.totalCollected}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-neutral-400">
-                        Total Daily Claims
-                      </div>
-                      <div
-                        data-testid="money-stat-daily-claims"
-                        className="mt-0.5 text-lg font-black text-emerald-200 tabular-nums"
-                      >
-                        {moneyStats.dailyRewards.totalClaims}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-orange-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-orange-300">
-                        Current Login Streak
-                      </div>
-                      <div
-                        data-testid="money-stat-daily-streak"
-                        className="mt-0.5 text-lg font-black text-orange-200 tabular-nums"
-                      >
-                        {moneyStats.dailyRewards.currentStreak}{' '}
-                        {moneyStats.dailyRewards.currentStreak === 1 ? 'Day' : 'Days'}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-amber-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-amber-300">
-                        Daily Coins Earned
-                      </div>
-                      <div
-                        data-testid="money-stat-daily-coins"
-                        className="mt-0.5 text-lg font-black text-amber-200 tabular-nums"
-                      >
-                        +{moneyStats.dailyRewards.totalCoinsEarned.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-                </section>
-
-                {/* 5. Spin Rewards Statistics */}
-                <section
-                  data-testid="wallet-money-spins"
-                  data-kb-focused={
-                    focusZone === 'content' && moneySection === 4 ? 'true' : undefined
-                  }
-                  onClick={() => onMoneySectionChange(4)}
-                  className={`rounded-2xl border p-4 transition-all cursor-pointer ${
-                    focusZone === 'content' && moneySection === 4
-                      ? 'border-cyan-300/80 bg-cyan-500/14'
-                      : 'border-white/12 bg-white/[0.03] hover:border-white/25'
-                  } ${focusRing(focusZone === 'content' && moneySection === 4)}`}
-                >
-                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="h-4 w-4 text-cyan-300" aria-hidden="true" />
-                      <h3 className="text-xs font-black uppercase tracking-[0.12em] text-cyan-200">
-                        Spin Rewards Statistics
-                      </h3>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-neutral-400">
-                        Total Spins
-                      </div>
-                      <div
-                        data-testid="money-stat-spins-completed"
-                        className="mt-0.5 text-lg font-black text-white tabular-nums"
-                      >
-                        {moneyStats.spinRewards.totalSpinsCompleted}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-cyan-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-cyan-300">
-                        Rewards Won
-                      </div>
-                      <div
-                        data-testid="money-stat-spins-rewards"
-                        className="mt-0.5 text-lg font-black text-cyan-200 tabular-nums"
-                      >
-                        {moneyStats.spinRewards.totalRewardsCollected}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-amber-400/20 bg-[#070e1c] p-2.5">
-                      <div className="font-mono text-[10px] text-amber-300">
-                        Spin Coins
-                      </div>
-                      <div
-                        data-testid="money-stat-spins-coins"
-                        className="mt-0.5 text-lg font-black text-amber-200 tabular-nums"
-                      >
-                        +{moneyStats.spinRewards.totalCoinsEarned.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-                </section>
-              </div>
-            </div>
-
-            <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#070d1b] px-4 sm:px-6 py-2.5">
-              <p className="font-mono text-[10px] text-neutral-400">
-                Real-time persistent statistics · ↑/↓ Section · ←/→ Tabs · Esc Exit
-              </p>
-              <button
-                type="button"
-                data-kb-focused={focusZone === 'footer' ? 'true' : undefined}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onBack();
-                }}
-                className={`rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.12em] text-neutral-100 hover:bg-white/[0.12] cursor-pointer ${focusRing(
-                  focusZone === 'footer',
-                )}`}
+          return (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div
+                ref={scrollContainerRef}
+                className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-2.5"
               >
-                Back to Menu
-              </button>
-            </footer>
-          </div>
-        )}
+                <div className="flex flex-col gap-2.5">
+                  {/* Top Split Hero: Highlighted Balance Card + Interactive Stacked Card Deck */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+                    {/* Highlighted Your Balance Card */}
+                    <section
+                      data-testid="wallet-money-currency"
+                      data-kb-focused={
+                        focusZone === 'content' && moneySection === 0 ? 'true' : undefined
+                      }
+                      onClick={() => onMoneySectionChange(0)}
+                      className={`lg:col-span-7 flex flex-col justify-center rounded-2xl border p-4 transition-all cursor-pointer ${
+                        focusZone === 'content' && moneySection === 0
+                          ? 'border-blue-400/75 bg-gradient-to-br from-[#0F172A] via-[#0B1222] to-[#070C17]'
+                          : 'border-white/12 bg-gradient-to-br from-[#0B1120] to-[#070B14] hover:border-white/25'
+                      } ${focusRing(focusZone === 'content' && moneySection === 0)}`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-center gap-4">
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/12">
+                            <SnakeCoinIcon className="h-8 w-8" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-amber-300">
+                              <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Your Balance</span>
+                            </div>
+                            <div className="mt-1 flex items-center gap-2 text-3xl sm:text-4xl font-black tracking-tight text-white tabular-nums">
+                              <span>{moneyStats.currency.coinsAvailable.toLocaleString()}</span>
+                              <span className="font-mono text-xs font-bold uppercase tracking-wider text-neutral-400">
+                                Coins
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid="wallet-view-details-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.currentTarget.blur();
+                            setShowBalanceDetails(true);
+                          }}
+                          className="flex h-10 items-center gap-1.5 rounded-lg border border-blue-400/55 bg-blue-600 px-4 text-xs font-bold uppercase tracking-[0.12em] text-white transition-colors hover:bg-blue-500 cursor-pointer"
+                        >
+                          <span>View Details</span>
+                          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </section>
+
+                    {/* Right Interactive Swipeable & Stacked Card Deck */}
+                    <div
+                      data-testid="wallet-card-deck"
+                      className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-white/12 bg-[#080D18] p-3.5"
+                      onPointerDown={(e) => {
+                        deckDragStartXRef.current = e.clientX;
+                      }}
+                      onPointerUp={(e) => {
+                        if (deckDragStartXRef.current === null) return;
+                        const dx = e.clientX - deckDragStartXRef.current;
+                        deckDragStartXRef.current = null;
+                        if (Math.abs(dx) >= 34) {
+                          stepDeck(dx < 0 ? 1 : -1);
+                        }
+                      }}
+                    >
+                      <div className="relative h-[120px] w-full select-none overflow-hidden">
+                        {deckCards.map((card, idx) => {
+                          const offset = (idx - activeDeckIdx + deckCards.length) % deckCards.length;
+                          const isFront = offset === 0;
+                          const isSecond = offset === 1;
+                          const transformStyle = isFront
+                            ? 'translateX(0px) scale(1)'
+                            : isSecond
+                              ? 'translateX(38px) scale(0.91)'
+                              : 'translateX(68px) scale(0.83)';
+                          const zIndexClass = isFront
+                            ? 'z-30 opacity-100'
+                            : isSecond
+                              ? 'z-20 opacity-75'
+                              : 'z-10 opacity-45';
+
+                          return (
+                            <div
+                              key={card.id}
+                              data-deck-active={isFront ? 'true' : 'false'}
+                              onClick={() => {
+                                if (!isFront) setDeckCardIdx(idx);
+                              }}
+                              style={{ transform: transformStyle }}
+                              className={`absolute inset-y-1 left-0 w-[84%] rounded-xl border ${card.accentBorder} bg-gradient-to-br ${card.accentBg} p-3.5 shadow-xl transition-all duration-300 ease-out cursor-pointer ${zIndexClass}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-black/40">
+                                  {card.icon}
+                                </span>
+                                <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                                  {card.badge}
+                                </span>
+                              </div>
+                              <div className="mt-3 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">
+                                {card.label}
+                              </div>
+                              <div
+                                data-testid={card.statTestId}
+                                className={`mt-0.5 text-2xl font-black tabular-nums ${card.valueColor}`}
+                              >
+                                {card.value}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Navigation Arrows & Dot Indicators */}
+                      <div className="mt-2.5 flex items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          data-testid="wallet-deck-prev"
+                          aria-label="Previous wallet card"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            stepDeck(-1);
+                          }}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/[0.05] text-neutral-300 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
+                        >
+                          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                        </button>
+
+                        <div
+                          data-testid="wallet-deck-dots"
+                          className="flex items-center gap-1.5"
+                          role="tablist"
+                          aria-label="Wallet Metric Cards"
+                        >
+                          {deckCards.map((c, idx) => {
+                            const active = idx === activeDeckIdx;
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                aria-label={`Show ${c.label}`}
+                                onClick={(e) => {
+                                  e.currentTarget.blur();
+                                  setDeckCardIdx(idx);
+                                }}
+                                className={`h-2 rounded-full transition-all cursor-pointer ${
+                                  active
+                                    ? 'w-6 bg-blue-400'
+                                    : 'w-2 bg-white/25 hover:bg-white/45'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid="wallet-deck-next"
+                          aria-label="Next wallet card"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            stepDeck(1);
+                          }}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/[0.05] text-neutral-300 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
+                        >
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom 2x2 Statistics Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* 1. Mystery Box Statistics */}
+                    <section
+                      data-testid="wallet-money-mystery-boxes"
+                      data-kb-focused={
+                        focusZone === 'content' && moneySection === 1 ? 'true' : undefined
+                      }
+                      onClick={() => onMoneySectionChange(1)}
+                      className={`rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                        focusZone === 'content' && moneySection === 1
+                          ? 'border-blue-400/75 bg-[#0D1528]'
+                          : 'border-white/12 bg-white/[0.03] hover:border-white/25'
+                      } ${focusRing(focusZone === 'content' && moneySection === 1)}`}
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                        <div className="flex items-center gap-2.5">
+                          <WorldCollectibleLogo kind="mystery-box" tier="epic" size={28} />
+                          <h3 className="text-xs font-black uppercase tracking-[0.12em] text-white">
+                            Mystery Box Statistics
+                          </h3>
+                        </div>
+                        {moneyStats.mysteryBoxes.unopenedPending > 0 && (
+                          <span className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                            {moneyStats.mysteryBoxes.unopenedPending} Unopened
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2.5 flex items-center gap-3">
+                        <div className="hidden sm:flex shrink-0 items-center justify-center">
+                          <WorldCollectibleLogo kind="mystery-box" tier="premium" size={56} />
+                        </div>
+                        <div className="grid flex-1 grid-cols-2 gap-2">
+                          <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-neutral-400">
+                              Total Opened
+                            </div>
+                            <div
+                              data-testid="money-stat-boxes-total"
+                              className="mt-0.5 text-base font-black text-white tabular-nums"
+                            >
+                              {moneyStats.mysteryBoxes.totalOpened}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-sky-400/20 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-sky-300">
+                              Normal Opened
+                            </div>
+                            <div
+                              data-testid="money-stat-boxes-normal"
+                              className="mt-0.5 text-base font-black text-sky-200 tabular-nums"
+                            >
+                              {moneyStats.mysteryBoxes.normalOpened}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-purple-400/20 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-purple-300">
+                              Epic Opened
+                            </div>
+                            <div
+                              data-testid="money-stat-boxes-epic"
+                              className="mt-0.5 text-base font-black text-purple-200 tabular-nums"
+                            >
+                              {moneyStats.mysteryBoxes.epicOpened}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-amber-400/25 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-amber-300">
+                              Premium Opened
+                            </div>
+                            <div
+                              data-testid="money-stat-boxes-premium"
+                              className="mt-0.5 text-base font-black text-amber-200 tabular-nums"
+                            >
+                              {moneyStats.mysteryBoxes.premiumOpened}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* 2. Chest Statistics */}
+                    <section
+                      data-testid="wallet-money-chests"
+                      data-kb-focused={
+                        focusZone === 'content' && moneySection === 2 ? 'true' : undefined
+                      }
+                      onClick={() => onMoneySectionChange(2)}
+                      className={`rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                        focusZone === 'content' && moneySection === 2
+                          ? 'border-amber-400/75 bg-[#0D1528]'
+                          : 'border-white/12 bg-white/[0.03] hover:border-white/25'
+                      } ${focusRing(focusZone === 'content' && moneySection === 2)}`}
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                        <div className="flex items-center gap-2.5">
+                          <WorldCollectibleLogo kind="chest" tier="normal" size={28} />
+                          <h3 className="text-xs font-black uppercase tracking-[0.12em] text-amber-200">
+                            Chest Statistics
+                          </h3>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 flex items-center gap-3">
+                        <div className="hidden sm:flex shrink-0 items-center justify-center">
+                          <WorldCollectibleLogo kind="chest" tier="premium" size={56} />
+                        </div>
+                        <div className="grid flex-1 grid-cols-2 gap-2">
+                          <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-neutral-400">
+                              Total Chests Opened
+                            </div>
+                            <div
+                              data-testid="money-stat-chests-total"
+                              className="mt-0.5 text-base font-black text-white tabular-nums"
+                            >
+                              {moneyStats.chests.totalOpened}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-sky-400/20 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-sky-300">
+                              Normal Chests
+                            </div>
+                            <div
+                              data-testid="money-stat-chests-normal"
+                              className="mt-0.5 text-base font-black text-sky-200 tabular-nums"
+                            >
+                              {moneyStats.chests.normalOpened}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-purple-400/20 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-purple-300">
+                              Epic Chests
+                            </div>
+                            <div
+                              data-testid="money-stat-chests-epic"
+                              className="mt-0.5 text-base font-black text-purple-200 tabular-nums"
+                            >
+                              {moneyStats.chests.epicOpened}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-amber-400/25 bg-[#070e1c] p-2">
+                            <div className="font-mono text-[10px] text-amber-300">
+                              Premium Chests
+                            </div>
+                            <div
+                              data-testid="money-stat-chests-premium"
+                              className="mt-0.5 text-base font-black text-amber-200 tabular-nums"
+                            >
+                              {moneyStats.chests.premiumOpened}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* 3. Daily Rewards Statistics */}
+                    <section
+                      data-testid="wallet-money-daily"
+                      data-kb-focused={
+                        focusZone === 'content' && moneySection === 3 ? 'true' : undefined
+                      }
+                      onClick={() => onMoneySectionChange(3)}
+                      className={`rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                        focusZone === 'content' && moneySection === 3
+                          ? 'border-emerald-400/75 bg-[#0D1528]'
+                          : 'border-white/12 bg-white/[0.03] hover:border-white/25'
+                      } ${focusRing(focusZone === 'content' && moneySection === 3)}`}
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-400/35 bg-emerald-500/15">
+                            <CalendarCheck2 className="h-4 w-4 text-emerald-300" aria-hidden="true" />
+                          </span>
+                          <h3 className="text-xs font-black uppercase tracking-[0.12em] text-emerald-200">
+                            Daily Rewards Statistics
+                          </h3>
+                        </div>
+                        <Flame className="h-4 w-4 text-orange-300" aria-hidden="true" />
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-neutral-400">
+                            Daily Rewards Collected
+                          </div>
+                          <div
+                            data-testid="money-stat-daily-collected"
+                            className="mt-0.5 text-base font-black text-white tabular-nums"
+                          >
+                            {moneyStats.dailyRewards.totalCollected}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-neutral-400">
+                            Total Daily Claims
+                          </div>
+                          <div
+                            data-testid="money-stat-daily-claims"
+                            className="mt-0.5 text-base font-black text-emerald-200 tabular-nums"
+                          >
+                            {moneyStats.dailyRewards.totalClaims}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-orange-400/20 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-orange-300">
+                            Current Login Streak
+                          </div>
+                          <div
+                            data-testid="money-stat-daily-streak"
+                            className="mt-0.5 text-base font-black text-orange-200 tabular-nums"
+                          >
+                            {moneyStats.dailyRewards.currentStreak}{' '}
+                            {moneyStats.dailyRewards.currentStreak === 1 ? 'Day' : 'Days'}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-amber-400/20 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-amber-300">
+                            Daily Coins Earned
+                          </div>
+                          <div
+                            data-testid="money-stat-daily-coins"
+                            className="mt-0.5 text-base font-black text-amber-200 tabular-nums"
+                          >
+                            +{moneyStats.dailyRewards.totalCoinsEarned.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* 4. Spin Rewards Statistics */}
+                    <section
+                      data-testid="wallet-money-spins"
+                      data-kb-focused={
+                        focusZone === 'content' && moneySection === 4 ? 'true' : undefined
+                      }
+                      onClick={() => onMoneySectionChange(4)}
+                      className={`rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                        focusZone === 'content' && moneySection === 4
+                          ? 'border-cyan-400/75 bg-[#0D1528]'
+                          : 'border-white/12 bg-white/[0.03] hover:border-white/25'
+                      } ${focusRing(focusZone === 'content' && moneySection === 4)}`}
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/15">
+                            <Disc3 className="h-4 w-4 text-cyan-300" aria-hidden="true" />
+                          </span>
+                          <h3 className="text-xs font-black uppercase tracking-[0.12em] text-cyan-200">
+                            Spin Rewards Statistics
+                          </h3>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-3 gap-2">
+                        <div className="rounded-xl border border-white/10 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-neutral-400">
+                            Total Spins
+                          </div>
+                          <div
+                            data-testid="money-stat-spins-completed"
+                            className="mt-0.5 text-base font-black text-white tabular-nums"
+                          >
+                            {moneyStats.spinRewards.totalSpinsCompleted}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-cyan-400/20 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-cyan-300">
+                            Rewards Won
+                          </div>
+                          <div
+                            data-testid="money-stat-spins-rewards"
+                            className="mt-0.5 text-base font-black text-cyan-200 tabular-nums"
+                          >
+                            {moneyStats.spinRewards.totalRewardsCollected}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-amber-400/20 bg-[#070e1c] p-2">
+                          <div className="font-mono text-[10px] text-amber-300">
+                            Spin Coins
+                          </div>
+                          <div
+                            data-testid="money-stat-spins-coins"
+                            className="mt-0.5 text-base font-black text-amber-200 tabular-nums"
+                          >
+                            +{moneyStats.spinRewards.totalCoinsEarned.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Balance Details & Coin Ledger Modal */}
+              {showBalanceDetails && (
+                <div
+                  data-testid="wallet-balance-details-modal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="wallet-details-heading"
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 px-4 py-6"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setShowBalanceDetails(false);
+                  }}
+                >
+                  <div className="flex w-full max-w-lg max-h-[85dvh] flex-col rounded-2xl border border-white/15 bg-[#090E1C] p-5 shadow-2xl">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                      <div>
+                        <h3
+                          id="wallet-details-heading"
+                          className="text-base font-extrabold uppercase tracking-[0.14em] text-white"
+                        >
+                          Wallet Ledger &amp; Breakdown
+                        </h3>
+                        <p className="mt-0.5 font-mono text-[11px] text-neutral-400">
+                          Gameplay Coins Collected: {moneyStats.currency.eligibleGameplayCoins.toLocaleString()}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Close wallet details"
+                        onClick={() => setShowBalanceDetails(false)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/[0.05] text-neutral-300 hover:bg-white/12 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="mt-3.5 grid grid-cols-3 gap-2.5">
+                      <div className="rounded-xl border border-white/10 bg-[#070B14] p-2.5">
+                        <div className="font-mono text-[10px] text-neutral-400">Balance</div>
+                        <div className="mt-0.5 text-base font-black text-amber-300 tabular-nums">
+                          {moneyStats.currency.coinsAvailable.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#070B14] p-2.5">
+                        <div className="font-mono text-[10px] text-neutral-400">Earned</div>
+                        <div className="mt-0.5 text-base font-black text-emerald-300 tabular-nums">
+                          +{moneyStats.currency.totalCoinsEarned.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#070B14] p-2.5">
+                        <div className="font-mono text-[10px] text-neutral-400">Spent</div>
+                        <div className="mt-0.5 text-base font-black text-rose-300 tabular-nums">
+                          {moneyStats.currency.totalCoinsSpent.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">
+                      Recent Activity ({ledgerEntries.length})
+                    </div>
+                    <div className="mt-2 flex-1 overflow-y-auto divide-y divide-white/8 rounded-xl border border-white/10 bg-[#060912] px-3">
+                      {ledgerEntries.length === 0 ? (
+                        <div className="py-6 text-center font-mono text-xs text-neutral-500">
+                          No coin transactions recorded yet. Play matches or claim rewards to populate your ledger!
+                        </div>
+                      ) : (
+                        ledgerEntries.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="flex items-center justify-between gap-3 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-white">
+                                {entry.title}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[10px] uppercase text-neutral-500">
+                                {entry.meta}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono text-xs font-extrabold tabular-nums ${
+                                entry.positive ? 'text-emerald-300' : 'text-rose-300'
+                              }`}
+                            >
+                              {entry.positive ? '+' : '-'}
+                              {entry.amount.toLocaleString()}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#070d1b] px-4 sm:px-6 py-2.5">
+                <p className="font-mono text-[10px] text-neutral-400">
+                  Real-time persistent statistics · ↑/↓ Section · ←/→ Tabs · Esc Exit
+                </p>
+                <button
+                  type="button"
+                  data-kb-focused={focusZone === 'footer' ? 'true' : undefined}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onBack();
+                  }}
+                  className={`rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.12em] text-neutral-100 hover:bg-white/[0.12] cursor-pointer ${focusRing(
+                    focusZone === 'footer',
+                  )}`}
+                >
+                  Back to Menu
+                </button>
+              </footer>
+            </div>
+          );
+        })()}
       </div>
     </main>
   );

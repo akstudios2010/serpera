@@ -10,20 +10,21 @@ import {
 import { pickBalancedFoodType } from './foods';
 import {
   applyRatCatchRewards,
-  computeInitialRatDelayMs,
+  computeFirstRatTargetFoods,
   computeInitialShieldDelayMs,
   computeShieldCooldownMs,
-  computeSubsequentRatDelayMs,
   decaySnakeEffectTimers,
   ETERNAL_SHIELD_COOLDOWN_MS,
   ETERNAL_SHIELD_FLASH_MS,
   getEffectiveIntervalMs,
+  getEligibleRatMilestoneIndex,
   grantPowerUpEffect,
   isEternalShieldReady,
   isSnakeProtected,
   POWERUP_INITIAL_SPAWN_DELAY_MS,
   RAT_ELIGIBILITY_THRESHOLD_FOODS,
   RAT_REWARD_FOOD_COUNT,
+  shouldSpawnMilestoneRat,
   spawnWildRatEntity,
   stepArenaPowerUpProps,
   stepMagneticPullForSharedFoods,
@@ -420,6 +421,8 @@ export function createInitialBotMatch(
     nextRatId: 1,
     ratEligibleReached: false,
     ratSpawnDelayMs: 0,
+    ratFirstTargetFoods: computeFirstRatTargetFoods(rng),
+    ratCompletedMilestoneIndex: -1,
   };
 }
 
@@ -1183,13 +1186,22 @@ export function stepBotMatch(
     (state.normalFoodsCollected ?? 0) + playerNormalFoodPickups;
   let ratEligibleReached = Boolean(state.ratEligibleReached);
   let ratSpawnDelayMs = state.ratSpawnDelayMs ?? 0;
+  let ratCompletedMilestoneIndex = state.ratCompletedMilestoneIndex ?? -1;
 
   if (ratWasCaughtThisStep) {
-    ratSpawnDelayMs = computeSubsequentRatDelayMs(rng);
+    const caughtMilestone = getEligibleRatMilestoneIndex(
+      nextNormalFoodsCollected,
+      state.ratFirstTargetFoods ?? 25,
+    );
+    ratCompletedMilestoneIndex = Math.max(
+      ratCompletedMilestoneIndex,
+      caughtMilestone ?? -1,
+    );
+    ratSpawnDelayMs = 0;
   }
   if (!ratEligibleReached && nextNormalFoodsCollected >= RAT_ELIGIBILITY_THRESHOLD_FOODS) {
     ratEligibleReached = true;
-    ratSpawnDelayMs = computeInitialRatDelayMs(rng);
+    ratSpawnDelayMs = 0;
   }
 
   const playerAlive = updatedSnakes[0]?.alive ?? false;
@@ -1220,6 +1232,7 @@ export function stepBotMatch(
     ratsCaught: (state.ratsCaught ?? 0) + ratCaughtDelta,
     ratEligibleReached,
     ratSpawnDelayMs,
+    ratCompletedMilestoneIndex,
     lastTickEliminations,
     status: nextStatus,
   };
@@ -1433,9 +1446,7 @@ export function advanceBotMatch(
       nextFoodId: workingFoodId,
       normalFoodsCollected: nextNormalCount,
       ratEligibleReached: curr.ratEligibleReached || crossedThreshold,
-      ratSpawnDelayMs: crossedThreshold
-        ? computeInitialRatDelayMs(rng)
-        : curr.ratSpawnDelayMs,
+      ratSpawnDelayMs: crossedThreshold ? 0 : curr.ratSpawnDelayMs,
     };
   }
 
@@ -1515,7 +1526,7 @@ export function advanceBotMatch(
     }
   }
 
-  // 5. Step Wild Rat roaming / unpredictable post-20-food spawning cleanly while match is playing
+  // 5. Step Wild Rat roaming / food-milestone spawning (20-30, 40, 50, none 60-99, 100) while match is playing
   if (curr.status === 'playing') {
     if (curr.rat) {
       const movedRat = stepWildRatMovement(
@@ -1528,10 +1539,18 @@ export function advanceBotMatch(
       );
 
       if (!movedRat) {
+        const currentMilestoneIdx = getEligibleRatMilestoneIndex(
+          curr.normalFoodsCollected ?? 0,
+          curr.ratFirstTargetFoods ?? 25,
+        );
         curr = {
           ...curr,
           rat: null,
-          ratSpawnDelayMs: computeSubsequentRatDelayMs(rng),
+          ratSpawnDelayMs: 0,
+          ratCompletedMilestoneIndex: Math.max(
+            curr.ratCompletedMilestoneIndex ?? -1,
+            currentMilestoneIdx ?? -1,
+          ),
         };
       } else {
         // Check if moving Rat wandered directly onto an alive snake's head
@@ -1561,24 +1580,33 @@ export function advanceBotMatch(
             x: catcher.segments[0].x,
             y: catcher.segments[0].y,
           });
+          const currentMilestoneIdx = getEligibleRatMilestoneIndex(
+            curr.normalFoodsCollected ?? 0,
+            curr.ratFirstTargetFoods ?? 25,
+          );
           curr = {
             ...curr,
             snakes: curr.snakes.map((s, idx) => (idx === catcherIdx ? rewarded : s)),
             rat: null,
             ratBonusFoods: (curr.ratBonusFoods ?? 0) + RAT_REWARD_FOOD_COUNT,
             ratsCaught: (curr.ratsCaught ?? 0) + 1,
-            ratSpawnDelayMs: computeSubsequentRatDelayMs(rng),
+            ratSpawnDelayMs: 0,
+            ratCompletedMilestoneIndex: Math.max(
+              curr.ratCompletedMilestoneIndex ?? -1,
+              currentMilestoneIdx ?? -1,
+            ),
           };
         } else {
           curr = { ...curr, rat: movedRat };
         }
       }
-    } else if (
-      curr.ratEligibleReached &&
-      (curr.normalFoodsCollected ?? 0) >= RAT_ELIGIBILITY_THRESHOLD_FOODS
-    ) {
-      const nextDelay = (curr.ratSpawnDelayMs ?? 0) - dtMs;
-      if (nextDelay <= 0) {
+    } else {
+      const milestone = shouldSpawnMilestoneRat(
+        curr.normalFoodsCollected ?? 0,
+        curr.ratFirstTargetFoods ?? 25,
+        curr.ratCompletedMilestoneIndex ?? -1,
+      );
+      if (milestone.spawn && milestone.milestoneIndex !== null) {
         const nextRatId = curr.nextRatId ?? 1;
         const spawnedRat = spawnWildRatEntity(
           curr.cols,
@@ -1599,13 +1627,11 @@ export function advanceBotMatch(
             ...curr,
             rat: spawnedRat,
             nextRatId: nextRatId + 1,
+            ratEligibleReached: true,
             ratSpawnDelayMs: 0,
+            ratCompletedMilestoneIndex: milestone.milestoneIndex,
           };
-        } else {
-          curr = { ...curr, ratSpawnDelayMs: 4_000 };
         }
-      } else {
-        curr = { ...curr, ratSpawnDelayMs: nextDelay };
       }
     }
   }

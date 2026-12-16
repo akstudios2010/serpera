@@ -3,8 +3,8 @@ import {
   Check,
   Copy,
   Crown,
+  Gamepad2,
   Gift,
-  Layers,
   Magnet,
   Maximize2,
   Minimize2,
@@ -18,12 +18,14 @@ import {
   VolumeX,
   Wallet,
 } from 'lucide-react';
+import { getBackgroundById } from '../game/backgrounds';
 import type { CustomizationScreenMode } from '../game/customizationNav';
 import {
   getRewardsOverview,
   type MysteryBoxOpenResult,
   type SpinWheelAwardResult,
 } from '../game/economy';
+import { getModeEffectLabel } from '../game/modeSetupNav';
 import { syncContainerScrollToTarget } from '../game/scrollSync';
 import {
   getSettingsRowLayout,
@@ -46,21 +48,27 @@ import type {
   GameSettings,
   GameState,
   LevelConfig,
+  LimitedTimeConfig,
   MusicTrackId,
+  OpenWorldConfig,
   PlayerSaveDataV2,
   RunSummary,
   SfxToggles,
+  Snake3DConfig,
   SoundEffectId,
   SpeedPreset,
 } from '../game/types';
 import { CoinBadge } from './CoinBadge';
+import { CosmeticPreviewBox } from './CosmeticPreviewBox';
 import { CustomizationHub } from './CustomizationHub';
 import {
   LevelConfigScreen,
   LevelSelectScreen,
   LevelVictoryScreen,
 } from './LevelScreens';
+import { ModeSettingsScreen } from './ModeSettingsScreen';
 import { PlayerProfileScreen } from './PlayerProfileScreen';
+import { PlayzoneScreen, type PlayzoneOptionId } from './PlayzoneScreen';
 import { RewardsHubScreen, type RewardsSubView } from './RewardsHubScreen';
 import { ShopScreen, type ShopFeedbackMessage } from './ShopScreen';
 import { WalletScreen } from './WalletScreen';
@@ -73,7 +81,7 @@ import type {
 export interface MenuOption {
   id:
     | 'play'
-    | 'multiplayer'
+    | 'playzone'
     | 'wallet'
     | 'rewards'
     | 'shop'
@@ -85,7 +93,7 @@ export interface MenuOption {
 
 export const MAIN_MENU_OPTIONS: MenuOption[] = [
   { id: 'play', label: 'Play' },
-  { id: 'multiplayer', label: 'Multiplayer' },
+  { id: 'playzone', label: 'Playzone' },
   { id: 'wallet', label: 'Wallet' },
   { id: 'rewards', label: 'Rewards' },
   { id: 'shop', label: 'Shop' },
@@ -95,14 +103,12 @@ export const MAIN_MENU_OPTIONS: MenuOption[] = [
 ];
 
 export interface MultiplayerOption {
-  id: 'botsetup' | 'room' | 'levels' | 'back';
+  id: 'room' | 'back';
   label: string;
 }
 
 export const MULTIPLAYER_OPTIONS: MultiplayerOption[] = [
-  { id: 'botsetup', label: 'Play with Bot' },
   { id: 'room', label: 'Create Room' },
-  { id: 'levels', label: 'Levels' },
   { id: 'back', label: 'Back' },
 ];
 
@@ -227,6 +233,24 @@ interface MenuScreensProps {
   onBackToMenu: () => void;
   onBackFromCustomizations: () => void;
   onBackToMultiplayer: () => void;
+  onBackFromLevels: () => void;
+  onBackFromBotSetup: () => void;
+  onBackToPlayzone: () => void;
+  playzoneFocusIndex: number;
+  onPlayzoneFocusIndexChange: (idx: number) => void;
+  onActivatePlayzoneOption: (id: PlayzoneOptionId) => void;
+  limitedConfig: LimitedTimeConfig;
+  onUpdateLimitedConfig: (patch: Partial<LimitedTimeConfig>) => void;
+  onStartLimitedTime: () => void;
+  openWorldConfig: OpenWorldConfig;
+  onUpdateOpenWorldConfig: (patch: Partial<OpenWorldConfig>) => void;
+  onStartOpenWorld: () => void;
+  snake3dConfig: Snake3DConfig;
+  onUpdateSnake3DConfig: (patch: Partial<Snake3DConfig>) => void;
+  onStartSnake3D: () => void;
+  modeSetupFocusRow: number;
+  modeSetupActionCol: 0 | 1;
+  onModeSetupFocusChange: (row: number, actionCol?: 0 | 1) => void;
   onOpenCustomizations: (cat?: CustomizationCategory) => void;
   onHoverSound: () => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
@@ -377,6 +401,24 @@ export function MenuScreens({
   onBackToMenu,
   onBackFromCustomizations,
   onBackToMultiplayer,
+  onBackFromLevels,
+  onBackFromBotSetup,
+  onBackToPlayzone,
+  playzoneFocusIndex,
+  onPlayzoneFocusIndexChange,
+  onActivatePlayzoneOption,
+  limitedConfig,
+  onUpdateLimitedConfig,
+  onStartLimitedTime,
+  openWorldConfig,
+  onUpdateOpenWorldConfig,
+  onStartOpenWorld,
+  snake3dConfig,
+  onUpdateSnake3DConfig,
+  onStartSnake3D,
+  modeSetupFocusRow,
+  modeSetupActionCol,
+  onModeSetupFocusChange,
   onOpenCustomizations,
   onHoverSound,
   onUpdateSettings,
@@ -412,6 +454,16 @@ export function MenuScreens({
   const joinInputRef = useRef<HTMLInputElement | null>(null);
   const settingsScrollRef = useRef<HTMLDivElement | null>(null);
   const botSetupScrollRef = useRef<HTMLDivElement | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (gameState !== 'settings') return;
@@ -541,7 +593,10 @@ export function MenuScreens({
                       onSelectIndex(idx);
                     }
                   }}
-                  onClick={() => onActivateOption(option.id)}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onActivateOption(option.id);
+                  }}
                   className={`group relative flex h-9 w-full items-center justify-center gap-2 rounded-lg px-4 text-xs sm:text-sm font-semibold tracking-[0.12em] uppercase transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                     isPlay
                       ? isSelected
@@ -552,6 +607,9 @@ export function MenuScreens({
                         : 'bg-white/[0.03] text-neutral-300 border border-white/10 hover:bg-white/[0.08] hover:text-white'
                   }`}
                 >
+                  {option.id === 'playzone' && (
+                    <Gamepad2 className="h-3.5 w-3.5 text-blue-300" aria-hidden="true" />
+                  )}
                   {option.id === 'wallet' && (
                     <Wallet className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
                   )}
@@ -700,6 +758,75 @@ export function MenuScreens({
     );
   }
 
+  if (gameState === 'playzone') {
+    return (
+      <PlayzoneScreen
+        focusIndex={playzoneFocusIndex}
+        isFullscreen={isFullscreen}
+        onFocusIndexChange={onPlayzoneFocusIndexChange}
+        onActivateOption={onActivatePlayzoneOption}
+        onHoverSound={onHoverSound}
+      />
+    );
+  }
+
+  if (gameState === 'limitedtime_setup') {
+    return (
+      <ModeSettingsScreen
+        mode="limited"
+        saveData={saveData}
+        config={limitedConfig}
+        previewingTrackId={previewingTrackId}
+        focusRow={modeSetupFocusRow}
+        actionCol={modeSetupActionCol}
+        isFullscreen={isFullscreen}
+        onFocusChange={onModeSetupFocusChange}
+        onUpdateConfig={onUpdateLimitedConfig}
+        onToggleTrackPreview={onToggleTrackPreview}
+        onStartGame={onStartLimitedTime}
+        onBack={onBackToPlayzone}
+      />
+    );
+  }
+
+  if (gameState === 'openworld_setup') {
+    return (
+      <ModeSettingsScreen
+        mode="openworld"
+        saveData={saveData}
+        config={openWorldConfig}
+        previewingTrackId={previewingTrackId}
+        focusRow={modeSetupFocusRow}
+        actionCol={modeSetupActionCol}
+        isFullscreen={isFullscreen}
+        onFocusChange={onModeSetupFocusChange}
+        onUpdateConfig={onUpdateOpenWorldConfig}
+        onToggleTrackPreview={onToggleTrackPreview}
+        onStartGame={onStartOpenWorld}
+        onBack={onBackToPlayzone}
+      />
+    );
+  }
+
+  if (gameState === 'snake3d_setup') {
+    return (
+      <ModeSettingsScreen
+        mode="3d"
+        saveData={saveData}
+        config={snake3dConfig}
+        previewingTrackId={previewingTrackId}
+        focusRow={modeSetupFocusRow}
+        actionCol={modeSetupActionCol}
+        isFullscreen={isFullscreen}
+        onFocusChange={onModeSetupFocusChange}
+        onUpdateConfig={onUpdateSnake3DConfig}
+        onToggleTrackPreview={onToggleTrackPreview}
+        onStartGame={onStartSnake3D}
+        onBack={onBackToPlayzone}
+      />
+    );
+  }
+
   if (gameState === 'levels') {
     return (
       <LevelSelectScreen
@@ -710,7 +837,7 @@ export function MenuScreens({
         onFocusIndexChange={onLevelSelectFocusIndexChange}
         onSelectLevel={onSelectLevelToConfigure}
         onLockedLevelClick={onLockedLevelClick}
-        onBack={onBackToMultiplayer}
+        onBack={onBackFromLevels}
       />
     );
   }
@@ -823,7 +950,7 @@ export function MenuScreens({
           >
             {MULTIPLAYER_OPTIONS.map((option, idx) => {
               const selected = multiplayerSelectedIndex === idx;
-              const isPrimary = option.id === 'botsetup';
+              const isPrimary = option.id === 'room';
               return (
                 <button
                   key={option.id}
@@ -836,7 +963,10 @@ export function MenuScreens({
                       onMultiplayerSelectIndex(idx);
                     }
                   }}
-                  onClick={() => onActivateMultiplayerOption(option.id)}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onActivateMultiplayerOption(option.id);
+                  }}
                   className={`flex h-12 w-full items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold uppercase tracking-[0.12em] transition-all duration-150 cursor-pointer whitespace-nowrap ${
                     isPrimary
                       ? selected
@@ -847,9 +977,6 @@ export function MenuScreens({
                         : 'bg-white/[0.04] text-neutral-300 border border-white/10 hover:bg-white/[0.09] hover:text-white'
                   }`}
                 >
-                  {option.id === 'levels' && (
-                    <Layers className="h-4 w-4 text-blue-300" aria-hidden="true" />
-                  )}
                   <span>{option.label}</span>
                 </button>
               );
@@ -857,7 +984,7 @@ export function MenuScreens({
           </nav>
 
           <p className="mt-5 text-center font-mono text-[11px] tracking-[0.08em] text-neutral-500">
-            Esc Back to Main Menu
+            Esc Back to Playzone
           </p>
         </div>
       </main>
@@ -869,7 +996,13 @@ export function MenuScreens({
       try {
         await navigator.clipboard.writeText(roomCode);
         setCopiedCode(true);
-        setTimeout(() => setCopiedCode(false), 1600);
+        if (copiedTimerRef.current !== null) {
+          window.clearTimeout(copiedTimerRef.current);
+        }
+        copiedTimerRef.current = window.setTimeout(() => {
+          copiedTimerRef.current = null;
+          setCopiedCode(false);
+        }, 1600);
       } catch {
         setCopiedCode(false);
       }
@@ -1064,7 +1197,7 @@ export function MenuScreens({
             className="mt-4 text-xs leading-relaxed text-neutral-400"
           >
             {roomStatusMessage ??
-              'Online matchmaking is offline until a multiplayer backend is connected. Use Play with Bot or Levels for immediate arena play.'}
+              'Online matchmaking is offline until a multiplayer backend is connected. Use Play with Bots from Playzone for immediate arena play.'}
           </p>
 
           <div className="mt-6 flex gap-2.5">
@@ -1279,7 +1412,7 @@ export function MenuScreens({
               onMouseEnter={() => {
                 if (!isFullscreen) onBotSetupFocusRow(3);
               }}
-              onClick={onBackToMultiplayer}
+              onClick={onBackFromBotSetup}
               className={`flex h-11 w-full items-center justify-center rounded-lg border text-sm font-semibold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
                 botSetupFocusRow === 3
                   ? 'border-white/35 bg-white/12 text-white'
@@ -1704,24 +1837,31 @@ export function MenuScreens({
                     </div>
                   )}
 
-                  {/* Quick Customizations Link */}
+                  {/* Quick Customizations Link with Live Skin + Background + Effects Preview Box */}
                   <div
                     data-settings-row={String(customRowIdx)}
                     onMouseEnter={() => hoverRow(customRowIdx)}
-                    className={`flex items-center justify-between gap-4 rounded-xl border px-3.5 py-2.5 transition-colors ${rowFocusClass(customRowIdx)}`}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${rowFocusClass(customRowIdx)}`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="h-3.5 w-3.5 rounded-sm border border-white/25 shrink-0"
-                        style={{ backgroundColor: selectedSkin.primaryColor }}
-                        aria-hidden="true"
+                    <div className="flex items-center gap-3 min-w-0">
+                      <CosmeticPreviewBox
+                        skinId={settings.selectedSkinId}
+                        backgroundId={settings.selectedBackgroundId}
+                        effectStyle={settings.vfx.eatParticleStyle ?? 'auto'}
+                        width={116}
+                        height={54}
+                        testId="settings-customizations-preview-box"
+                        className="h-[54px] w-[116px]"
+                        ariaLabel={`Active preview: ${selectedSkin.name}, ${getBackgroundById(settings.selectedBackgroundId).name}, ${getModeEffectLabel(settings.vfx.eatParticleStyle)}`}
                       />
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-sm font-medium text-white">
                           Customizations
                         </div>
-                        <div className="text-xs text-neutral-400">
-                          {selectedSkin.name} · Skins, Themes, Music & Effects
+                        <div className="truncate text-xs text-neutral-400">
+                          {selectedSkin.name} ·{' '}
+                          {getBackgroundById(settings.selectedBackgroundId).name} ·{' '}
+                          {getModeEffectLabel(settings.vfx.eatParticleStyle)}
                         </div>
                       </div>
                     </div>
@@ -1733,7 +1873,7 @@ export function MenuScreens({
                         onSettingsFocusChange(customRowIdx);
                         onOpenCustomizations('skins');
                       }}
-                      className={`h-9 rounded-lg border px-3.5 text-xs font-semibold uppercase tracking-wider text-white cursor-pointer whitespace-nowrap transition-colors ${
+                      className={`h-9 rounded-lg border px-3.5 text-xs font-semibold uppercase tracking-wider text-white cursor-pointer whitespace-nowrap transition-colors shrink-0 ${
                         settingsFocusRow === customRowIdx
                           ? 'border-blue-400 bg-blue-500/25'
                           : 'border-white/15 bg-white/[0.06] hover:bg-white/14'
