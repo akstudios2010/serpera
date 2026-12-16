@@ -60,6 +60,14 @@ export interface Snake3DConfig {
 
 export type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 
+export interface ActivePlayerAbilities {
+  infiniteMagnet?: boolean;
+  eternalShield?: boolean;
+  infiniteShield?: boolean;
+  doubleBites?: boolean;
+  tripleFruit?: boolean;
+}
+
 export type SpeedPreset = 'relaxed' | 'standard' | 'fast';
 
 export type BotSpeed = 'slow' | 'medium' | 'fast';

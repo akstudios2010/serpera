@@ -21,6 +21,23 @@ export const POWERUP_RESPAWN_MIN_MS = 9_000;
 export const POWERUP_RESPAWN_MAX_MS = 15_000;
 export const MAX_ACTIVE_POWERUPS = 2;
 
+export function getFoodRewardMultiplier(
+  abilities?: { tripleFruit?: boolean; doubleBites?: boolean } | null,
+  doubleFoodActive = false,
+): number {
+  if (abilities?.tripleFruit) return 3;
+  if (abilities?.doubleBites || doubleFoodActive) return 2;
+  return 1;
+}
+
+export function getFoodCountIncrement(
+  abilities?: { tripleFruit?: boolean; doubleBites?: boolean } | null,
+): number {
+  if (abilities?.tripleFruit) return 3;
+  if (abilities?.doubleBites) return 2;
+  return 1;
+}
+
 export const SHIELD_THRESHOLD_FOODS = 15;
 export const SHIELD_INITIAL_MIN_DELAY_MS = 32_000;
 export const SHIELD_INITIAL_MAX_DELAY_MS = 56_000;

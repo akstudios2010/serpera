@@ -830,7 +830,11 @@ export function stepOpenWorldMatch(
       const dy = hy - f.floatY;
       const dist = Math.hypot(dx, dy);
       if (dist <= MAGNET_RADIUS_CELLS && dist > 0.001) {
-        const pullStep = Math.min(dist, MAGNET_PULL_SPEED_CELLS_PER_SEC * dtSec);
+        const pullSpeed = Math.max(
+          MAGNET_PULL_SPEED_CELLS_PER_SEC,
+          (1000 / Math.max(36, getOpenWorldBaseIntervalMs(speedPreset))) + 9.0,
+        );
+        const pullStep = Math.min(dist, pullSpeed * dtSec);
         const nx = f.floatX + (dx / dist) * pullStep;
         const ny = f.floatY + (dy / dist) * pullStep;
         foods[fIdx] = {
@@ -862,7 +866,11 @@ export function stepOpenWorldMatch(
           s.segments[0].x - f.floatX,
           s.segments[0].y - f.floatY,
         );
-        if (dist <= MAGNET_COLLECT_DISTANCE_CELLS) {
+        const distInterp = Math.hypot(
+          s.segments[0].x + 0.5 - (f.floatX + 0.5),
+          s.segments[0].y + 0.5 - (f.floatY + 0.5),
+        );
+        if (Math.min(dist, distInterp) <= Math.max(0.85, MAGNET_COLLECT_DISTANCE_CELLS + 0.25)) {
           eater = s;
           break;
         }
