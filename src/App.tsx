@@ -1726,15 +1726,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      hostSessionRef.current?.closeRoom('Host closed browser tab.');
-      guestSessionRef.current?.leaveRoom();
+    const handleUnload = () => {
+      hostSessionRef.current?.closeRoom('Host closed browser tab.', true);
+      guestSessionRef.current?.leaveRoom(true);
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      hostSessionRef.current?.closeRoom('Session closed.');
-      guestSessionRef.current?.leaveRoom();
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      hostSessionRef.current?.closeRoom('Session closed.', true);
+      guestSessionRef.current?.leaveRoom(true);
       if (lockedLevelTimerRef.current !== null) {
         window.clearTimeout(lockedLevelTimerRef.current);
         lockedLevelTimerRef.current = null;
@@ -2386,13 +2388,13 @@ export default function App() {
     }
   }, [commitSaveData, flushBufferedProgress]);
 
-  const teardownP2PSession = useCallback((notice?: string | null) => {
+  const teardownP2PSession = useCallback((notice?: string | null, immediate = false) => {
     if (hostSessionRef.current) {
-      hostSessionRef.current.closeRoom(notice ?? 'Host closed the room.');
+      hostSessionRef.current.closeRoom(notice ?? 'Host closed the room.', immediate);
       hostSessionRef.current = null;
     }
     if (guestSessionRef.current) {
-      guestSessionRef.current.leaveRoom();
+      guestSessionRef.current.leaveRoom(immediate);
       guestSessionRef.current = null;
     }
     p2pHostGameRef.current = null;
@@ -3616,8 +3618,15 @@ export default function App() {
       maxPlayers: number;
       roundSeconds: number;
     }) => {
+      if (
+        p2pRoleRef.current === 'host' &&
+        hostSessionRef.current &&
+        p2pConnectionStatusRef.current === 'connecting'
+      ) {
+        return;
+      }
       soundManager.playMenuSelect();
-      teardownP2PSession(null);
+      teardownP2PSession(null, true);
       setP2pErrorMessage(null);
       p2pConnectionStatusRef.current = 'connecting';
       setP2pConnectionStatus('connecting');
@@ -3715,9 +3724,16 @@ export default function App() {
 
   const handleJoinP2PRoom = useCallback(
     (params: { username: string; roomCode: string; password: string }) => {
+      if (
+        p2pRoleRef.current === 'guest' &&
+        guestSessionRef.current &&
+        p2pConnectionStatusRef.current === 'connecting'
+      ) {
+        return;
+      }
       soundManager.playMenuSelect();
       p2pLastJoinAttemptRef.current = { ...params };
-      teardownP2PSession(null);
+      teardownP2PSession(null, true);
       setP2pErrorMessage(null);
       p2pConnectionStatusRef.current = 'connecting';
       setP2pConnectionStatus('connecting');
@@ -3749,6 +3765,9 @@ export default function App() {
           },
           onJoinError: (_reason, message) => {
             soundManager.playCollision();
+            p2pRoleRef.current = 'none';
+            setP2pRole('none');
+            guestSessionRef.current = null;
             setP2pErrorMessage(message);
           },
           onLobbyChange: (lobby) => {

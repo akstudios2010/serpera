@@ -497,15 +497,23 @@ class MockPeer implements PeerLikeInstance {
   }
 
   reconnect() {
+    if (this.destroyed) return;
     this.disconnected = false;
+    queueMicrotask(() => {
+      if (this.destroyed) return;
+      this.hub.peers.set(this.id, this);
+      this.emit('open', this.id);
+    });
   }
 
   destroy() {
+    if (this.destroyed) return;
     this.destroyed = true;
     this.disconnected = true;
     if (this.hub.peers.get(this.id) === this) {
       this.hub.peers.delete(this.id);
     }
+    this.emit('close');
   }
 }
 
@@ -1114,13 +1122,163 @@ test('P2PHostSession broadcasts compact updates, skips only congested DataChanne
     await flushMicrotasks();
     assert.equal(g1Snaps.length, 4);
   } finally {
-    guest1.leaveRoom();
-    guest2.leaveRoom();
-    host.closeRoom();
-    await flushMicrotasks(80);
+    guest1.leaveRoom(true);
+    guest2.leaveRoom(true);
+    host.closeRoom('Test cleanup', true);
+    await flushMicrotasks(20);
   }
 });
 
+test('P2PHostSession survives transient signaling disconnect, auto-reconnects while keeping room available, and destroys cleanly on immediate closeRoom', async () => {
+  const hub = new MockPeerHub();
+  const createdPeers: MockPeer[] = [];
+  const peerFactory: PeerConstructor = (id) => {
+    const p = new MockPeer(id, hub);
+    createdPeers.push(p);
+    return p;
+  };
 
+  const statuses: string[] = [];
+  const errors: string[] = [];
+  let readyCalls = 0;
 
+  const host = new P2PHostSession({
+    roomName: 'Signal Guard',
+    username: 'Host',
+    skinId: 'acid-arcade',
+    maxPlayers: 4,
+    initialRoomCode: 'SIG789',
+    peerFactory,
+    callbacks: {
+      onStatusChange: (status) => statuses.push(status),
+      onRoomReady: () => {
+        readyCalls += 1;
+      },
+      onError: (err) => errors.push(err),
+    },
+  });
 
+  try {
+    host.start();
+    // Duplicate start() must be a no-op
+    host.start();
+    await flushMicrotasks();
+
+    assert.equal(createdPeers.length, 1);
+    assert.equal(readyCalls, 1);
+    assert.equal(host.isRoomAvailable(), true);
+    assert.equal(host.getRegisteredPeerId(), 'SIG789');
+
+    // Simulate PeerJS dropping signaling socket: emits 'network' then 'disconnected'
+    const hostPeer = createdPeers[0];
+    hostPeer.disconnected = true;
+    hub.peers.delete('SIG789');
+    hostPeer.emit('error', { type: 'network', message: 'Lost connection to server.' });
+    hostPeer.emit('disconnected');
+
+    assert.equal(host.isRoomAvailable(), false);
+    assert.equal(errors.length, 0);
+    assert.ok(statuses.includes('reconnecting'));
+
+    // Wait for automatic reconnect timer (150ms) + microtask open
+    await flushMicrotasks(240);
+
+    assert.equal(host.isRoomAvailable(), true);
+    assert.equal(readyCalls, 1); // room stays open without recreating lobby
+    assert.equal(errors.length, 0);
+
+    // Immediate closeRoom removes host synchronously from signaling hub
+    host.closeRoom('Closed synchronously.', true);
+    assert.equal(host.isRoomAvailable(), false);
+    assert.equal(hub.peers.has('SIG789'), false);
+    assert.equal(hostPeer.destroyed, true);
+  } finally {
+    host.closeRoom('Cleanup', true);
+  }
+});
+
+test('P2PGuestSession handles lowercase/spaced codes, distinct error categories, and stale-slot reconnection on host', async () => {
+  const hub = new MockPeerHub();
+  const peerFactory = hub.createFactory();
+
+  // 1. Invalid room code rejection without opening PeerJS
+  let invalidReason = '';
+  let invalidMsg = '';
+  const invalidGuest = new P2PGuestSession({
+    roomCode: '  ab12  ',
+    username: 'BadCode',
+    skinId: 'acid-arcade',
+    peerFactory,
+    callbacks: {
+      onJoinError: (reason, msg) => {
+        invalidReason = reason;
+        invalidMsg = msg;
+      },
+    },
+  });
+  invalidGuest.connect();
+  assert.equal(invalidReason, 'invalid_request');
+  assert.match(invalidMsg, /Invalid room code/i);
+  invalidGuest.leaveRoom(true);
+
+  const host = new P2PHostSession({
+    roomName: 'Reconnect Arena',
+    username: 'Host',
+    skinId: 'acid-arcade',
+    maxPlayers: 2,
+    initialRoomCode: 'RECON7',
+    peerFactory,
+    callbacks: {},
+  });
+  host.start();
+  await flushMicrotasks();
+
+  let joinSuccessCount = 0;
+  let lastLobbyPlayers = 0;
+  const guest = new P2PGuestSession({
+    roomCode: '  recon7  ', // mixed lowercase + surrounding spaces
+    username: 'Reconnector',
+    skinId: 'acid-arcade',
+    peerFactory,
+    callbacks: {
+      onJoinSuccess: (_id, lobby) => {
+        joinSuccessCount += 1;
+        lastLobbyPlayers = lobby.players.length;
+      },
+      onLobbyChange: (lobby) => {
+        lastLobbyPlayers = lobby.players.length;
+      },
+    },
+  });
+
+  try {
+    assert.equal(guest.roomCode, 'RECON7');
+    guest.connect();
+    // Duplicate connect() while in flight must be ignored cleanly
+    guest.connect();
+    await flushMicrotasks();
+
+    assert.equal(joinSuccessCount, 1);
+    assert.equal(lastLobbyPlayers, 2);
+
+    // Simulate an asymmetric DataChannel drop where Guest sees close first while Host still holds stale slot
+    const hostConns = (host as unknown as { connectionsByClientId: Map<string, MockDataConnection> })
+      .connectionsByClientId;
+    const staleHostConn = hostConns.get(guest.clientId)!;
+    staleHostConn.open = false; // Host hasn't processed close yet, but channel isn't open
+    const guestConn = (guest as unknown as { conn: MockDataConnection }).conn;
+    guestConn.partner = null;
+    guestConn.open = false;
+    guestConn.emit('close');
+
+    // Wait for guest's 650ms reconnect attempt + handshake
+    await flushMicrotasks(750);
+
+    assert.equal(joinSuccessCount, 2);
+    assert.equal(host.getRoomSnapshot().players.length, 2);
+  } finally {
+    guest.leaveRoom(true);
+    host.closeRoom('Cleanup', true);
+    await flushMicrotasks(20);
+  }
+});

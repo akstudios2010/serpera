@@ -870,10 +870,15 @@ export function MultiplayerRoomScreen({
                 id="join-room-input"
                 data-testid="p2p-join-code"
                 type="text"
-                maxLength={6}
+                autoComplete="off"
+                spellCheck={false}
                 disabled={isBusy}
                 value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(normalizeRoomCode(e.target.value))}
+                onChange={(e) => {
+                  setFormValidationError(null);
+                  onClearError();
+                  setJoinCodeInput(normalizeRoomCode(e.target.value));
+                }}
                 placeholder="ABC123"
                 className="h-11 w-full rounded-lg border border-white/14 bg-white/[0.04] px-3.5 font-mono text-base font-bold uppercase tracking-[0.22em] text-white placeholder:text-neutral-600 focus:border-blue-500 focus:outline-none"
               />

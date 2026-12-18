@@ -103,6 +103,26 @@ function buildPeerOptions(turnServers: P2PIceServerConfig[] = []): PeerOptions {
   };
 }
 
+function logP2P(
+  role: 'HOST' | 'GUEST',
+  event: string,
+  details?: Record<string, unknown>,
+  level: 'info' | 'warn' | 'error' = 'info',
+): void {
+  const prefix = `[P2P:${role}] ${event}`;
+  const fn =
+    level === 'error'
+      ? console.error
+      : level === 'warn'
+        ? console.warn
+        : console.info;
+  if (details) {
+    fn(prefix, details);
+  } else {
+    fn(prefix);
+  }
+}
+
 export interface P2PHostCallbacks {
   onStatusChange?: (status: P2PConnectionStatus, note: string | null) => void;
   onRoomReady?: (lobby: P2PLobbySnapshot, registeredPeerId: string) => void;
@@ -130,6 +150,7 @@ export interface CreateHostSessionParams {
  * Host-Authoritative Star Topology Manager:
  * - Registers the exact 6-character uppercase room code as the Host's PeerJS ID
  * - Marks the room available ONLY after PeerJS 'open' confirms signaling registration
+ * - Auto-recovers signaling drops while the host tab remains open
  * - Accepts up to (maxPlayers - 1) guest DataConnections (hard cap 10 players total)
  * - Validates join handshakes (code, optional password, capacity, duplicates)
  * - Monitors ICE, PeerConnection, and DataChannel states continuously
@@ -147,10 +168,18 @@ export class P2PHostSession {
   private lastSeenByClientId = new Map<string, number>();
   private pingMonitorTimer: ReturnType<typeof setInterval> | null = null;
   private registerTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private windowListenersCleanup: (() => void) | null = null;
+  private readonly supersededPeers = new WeakSet<PeerLikeInstance>();
+  private readonly supersededConns = new WeakSet<PeerLikeDataConnection>();
+  private started = false;
+  private hasRegisteredOnce = false;
   private registered = false;
   private closed = false;
   private codeAttempts = 0;
+  private reconnectAttempts = 0;
   private readonly maxCodeAttempts = 5;
+  private readonly maxSignalingReconnectAttempts = 5;
   private readonly callbacks: P2PHostCallbacks;
   private readonly turnServers: P2PIceServerConfig[];
   private readonly peerFactory: PeerConstructor;
@@ -201,7 +230,15 @@ export class P2PHostSession {
   }
 
   start(): void {
-    if (this.closed) return;
+    if (this.closed || this.started) return;
+    this.started = true;
+    logP2P('HOST', 'Host room creation started', {
+      roomCode: this.room.roomCode,
+      roomName: this.room.roomName,
+      maxPlayers: this.room.maxPlayers,
+      hasPassword: Boolean(this.room.password),
+    });
+    this.attachVisibilityAndOnlineListeners();
     this.initPeerWithCurrentCode();
   }
 
@@ -212,9 +249,154 @@ export class P2PHostSession {
     }
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      globalThis.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private destroyPeerSafely(peer: PeerLikeInstance | null): void {
+    if (!peer) return;
+    this.supersededPeers.add(peer);
+    if (this.peer === peer) {
+      this.peer = null;
+    }
+    try {
+      peer.destroy();
+    } catch {
+      // ignore destroy errors
+    }
+  }
+
+  private closeConnSafely(conn: PeerLikeDataConnection | null): void {
+    if (!conn) return;
+    this.supersededConns.add(conn);
+    try {
+      conn.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+
+  private attachVisibilityAndOnlineListeners(): void {
+    if (
+      this.windowListenersCleanup ||
+      typeof window === 'undefined' ||
+      typeof document === 'undefined'
+    ) {
+      return;
+    }
+
+    const triggerReconnectIfNeeded = () => {
+      if (this.closed || !this.peer || this.peer.destroyed) return;
+      if (this.peer.disconnected) {
+        logP2P('HOST', 'Tab/network active — verifying host signaling connection', {
+          roomCode: this.room.roomCode,
+        });
+        this.reconnectAttempts = 0;
+        this.scheduleSignalingReconnect(this.peer, 50);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        triggerReconnectIfNeeded();
+      }
+    };
+    const onOnline = () => {
+      triggerReconnectIfNeeded();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    this.windowListenersCleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+    };
+  }
+
+  private scheduleSignalingReconnect(peer: PeerLikeInstance, overrideDelayMs?: number): void {
+    if (this.closed || this.peer !== peer || peer.destroyed || this.supersededPeers.has(peer)) {
+      return;
+    }
+    if (this.reconnectTimer !== null) {
+      if (overrideDelayMs === undefined) return;
+      this.clearReconnectTimer();
+    }
+
+    if (this.reconnectAttempts >= this.maxSignalingReconnectAttempts) {
+      const msg = 'PeerJS signaling disconnected and could not reconnect.';
+      logP2P(
+        'HOST',
+        'Connection failure',
+        { roomCode: this.room.roomCode, reason: msg, attempts: this.reconnectAttempts },
+        'error',
+      );
+      this.callbacks.onStatusChange?.('error', msg);
+      this.callbacks.onError?.(msg);
+      return;
+    }
+
+    this.reconnectAttempts += 1;
+    const delayMs =
+      overrideDelayMs ??
+      (this.reconnectAttempts === 1
+        ? 150
+        : Math.min(5000, 600 * Math.pow(1.8, this.reconnectAttempts - 1)));
+
+    this.callbacks.onStatusChange?.(
+      'reconnecting',
+      `Signaling paused — reconnecting room ${this.room.roomCode} (${this.reconnectAttempts}/${this.maxSignalingReconnectAttempts})...`,
+    );
+
+    this.reconnectTimer = globalThis.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (
+        this.closed ||
+        this.peer !== peer ||
+        peer.destroyed ||
+        this.supersededPeers.has(peer)
+      ) {
+        return;
+      }
+      if (!peer.disconnected && this.registered) {
+        this.reconnectAttempts = 0;
+        return;
+      }
+      try {
+        logP2P('HOST', 'Attempting host signaling reconnect', {
+          roomCode: this.room.roomCode,
+          peerId: peer.id,
+          attempt: this.reconnectAttempts,
+        });
+        peer.reconnect();
+        // If signaling remains disconnected after attempt, schedule next backoff step.
+        this.reconnectTimer = globalThis.setTimeout(() => {
+          this.reconnectTimer = null;
+          if (!this.closed && this.peer === peer && !peer.destroyed && peer.disconnected) {
+            this.scheduleSignalingReconnect(peer);
+          }
+        }, 3000);
+      } catch (err) {
+        logP2P(
+          'HOST',
+          'Host signaling reconnect threw error',
+          {
+            roomCode: this.room.roomCode,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          'warn',
+        );
+        this.scheduleSignalingReconnect(peer);
+      }
+    }, delayMs);
+  }
+
   private initPeerWithCurrentCode(): void {
     if (this.closed) return;
     this.registered = false;
+    this.clearReconnectTimer();
     this.codeAttempts += 1;
     this.clearRegisterTimer();
     this.callbacks.onStatusChange?.(
@@ -230,37 +412,68 @@ export class P2PHostSession {
       peerId = roomCodeToPeerId(this.room.roomCode);
     }
 
+    logP2P('HOST', 'PeerJS initialization & room code mapping', {
+      roomCode: this.room.roomCode,
+      hostPeerId: peerId,
+      attempt: this.codeAttempts,
+    });
+
     const peer = this.peerFactory(peerId, buildPeerOptions(this.turnServers));
     this.peer = peer;
 
     this.registerTimer = globalThis.setTimeout(() => {
-      if (this.closed || this.registered || this.peer !== peer) return;
-      try {
-        peer.destroy();
-      } catch {
-        // ignore
+      if (
+        this.closed ||
+        this.registered ||
+        this.peer !== peer ||
+        this.supersededPeers.has(peer)
+      ) {
+        return;
       }
-      this.peer = null;
+      this.destroyPeerSafely(peer);
       const msg =
         'PeerJS signaling unavailable — timed out registering room. Check your internet connection and retry.';
+      logP2P(
+        'HOST',
+        'Connection failure',
+        { roomCode: this.room.roomCode, hostPeerId: peerId, reason: 'register_timeout', message: msg },
+        'error',
+      );
       this.callbacks.onStatusChange?.('error', msg);
       this.callbacks.onError?.(msg);
     }, P2P_HOST_REGISTER_TIMEOUT_MS);
 
     peer.on('open', (confirmedId?: string) => {
-      if (this.closed || this.peer !== peer) return;
+      if (this.closed || this.peer !== peer || this.supersededPeers.has(peer)) return;
       this.clearRegisterTimer();
+      this.clearReconnectTimer();
       const effectivePeerId = confirmedId || peer.id || peerId;
       if (peer.destroyed || peer.disconnected || !effectivePeerId) {
         const msg =
           'PeerJS signaling failed to confirm host registration. Please try again.';
+        logP2P(
+          'HOST',
+          'Connection failure',
+          { roomCode: this.room.roomCode, hostPeerId: effectivePeerId, reason: 'unconfirmed_open' },
+          'error',
+        );
         this.callbacks.onStatusChange?.('error', msg);
         this.callbacks.onError?.(msg);
         return;
       }
 
-      const firstReady = !this.registered;
+      const firstReady = !this.hasRegisteredOnce;
+      this.hasRegisteredOnce = true;
       this.registered = true;
+      this.reconnectAttempts = 0;
+
+      logP2P('HOST', 'Host PeerJS ID registered', {
+        roomCode: this.room.roomCode,
+        hostPeerId: effectivePeerId,
+        roomName: this.room.roomName,
+        reconnected: !firstReady,
+      });
+
       const snap = this.getRoomSnapshot();
       this.callbacks.onStatusChange?.(
         'connected',
@@ -274,57 +487,64 @@ export class P2PHostSession {
     });
 
     peer.on('connection', (conn: PeerLikeDataConnection) => {
-      if (this.closed || !this.registered || this.peer !== peer) {
-        try {
-          conn.close();
-        } catch {
-          // ignore
-        }
+      if (
+        this.closed ||
+        !this.registered ||
+        this.peer !== peer ||
+        this.supersededPeers.has(peer)
+      ) {
+        this.closeConnSafely(conn);
         return;
       }
+      logP2P('HOST', 'Incoming guest WebRTC connection', {
+        roomCode: this.room.roomCode,
+        remotePeerId: conn.peer,
+      });
       this.handleIncomingConnection(conn);
     });
 
     peer.on('disconnected', () => {
-      if (this.closed || this.peer !== peer) return;
-      this.callbacks.onStatusChange?.(
-        'reconnecting',
-        'Signaling paused — reconnecting while preserving active peers...',
+      if (this.closed || this.peer !== peer || this.supersededPeers.has(peer)) return;
+      this.registered = false;
+      logP2P(
+        'HOST',
+        'Host PeerJS signaling disconnected — scheduling recovery',
+        { roomCode: this.room.roomCode, peerId: peer.id },
+        'warn',
       );
-      try {
-        peer.reconnect();
-      } catch {
-        const msg = 'PeerJS signaling disconnected and could not reconnect.';
-        this.callbacks.onStatusChange?.('error', msg);
-        this.callbacks.onError?.(msg);
-      }
+      this.scheduleSignalingReconnect(peer);
     });
 
     peer.on('close', () => {
-      if (this.closed || this.peer !== peer) return;
+      if (this.closed || this.peer !== peer || this.supersededPeers.has(peer)) return;
       this.clearRegisterTimer();
+      this.clearReconnectTimer();
       this.registered = false;
       this.closed = true;
+      this.peer = null;
       if (this.pingMonitorTimer !== null) {
         globalThis.clearInterval(this.pingMonitorTimer);
         this.pingMonitorTimer = null;
       }
       const msg = 'Host signaling connection closed.';
+      logP2P('HOST', 'Host PeerJS closed', { roomCode: this.room.roomCode, message: msg }, 'warn');
       this.callbacks.onStatusChange?.('disconnected', msg);
       this.callbacks.onError?.(msg);
     });
 
     peer.on('error', (err: { type?: string; message?: string }) => {
-      if (this.closed || this.peer !== peer) return;
+      if (this.closed || this.peer !== peer || this.supersededPeers.has(peer)) return;
       if (err?.type === 'unavailable-id') {
         this.clearRegisterTimer();
         this.registered = false;
+        logP2P(
+          'HOST',
+          'PeerJS unavailable-id collision',
+          { roomCode: this.room.roomCode, attempt: this.codeAttempts },
+          'warn',
+        );
         if (this.codeAttempts < this.maxCodeAttempts) {
-          try {
-            peer.destroy();
-          } catch {
-            // ignore
-          }
+          this.destroyPeerSafely(peer);
           this.room = {
             ...this.room,
             roomCode: generateP2PRoomCode(),
@@ -333,8 +553,15 @@ export class P2PHostSession {
           this.initPeerWithCurrentCode();
           return;
         }
+        this.destroyPeerSafely(peer);
         const dupMsg =
           'Duplicate room ID — could not allocate a unique room code on PeerJS. Please try again.';
+        logP2P(
+          'HOST',
+          'Connection failure',
+          { roomCode: this.room.roomCode, errorType: err.type, message: dupMsg },
+          'error',
+        );
         this.callbacks.onStatusChange?.('error', dupMsg);
         this.callbacks.onError?.(dupMsg);
         return;
@@ -342,27 +569,49 @@ export class P2PHostSession {
 
       // Transient per-connection WebRTC ICE candidate races should not invalidate an already-registered room.
       if (err?.type === 'webrtc' && this.registered && !peer.disconnected && !peer.destroyed) {
+        logP2P(
+          'HOST',
+          'Transient WebRTC connection error ignored on registered host',
+          { roomCode: this.room.roomCode, message: err?.message },
+          'warn',
+        );
+        return;
+      }
+
+      const isTransientSocketLoss =
+        err?.type === 'network' ||
+        err?.type === 'socket-error' ||
+        err?.type === 'socket-closed';
+
+      if (isTransientSocketLoss && this.hasRegisteredOnce && !peer.destroyed) {
+        this.registered = false;
+        logP2P(
+          'HOST',
+          'Transient signaling socket loss — attempting reconnect',
+          { roomCode: this.room.roomCode, errorType: err?.type, message: err?.message },
+          'warn',
+        );
+        this.scheduleSignalingReconnect(peer);
         return;
       }
 
       this.clearRegisterTimer();
       const message =
-        err?.type === 'network' ||
-        err?.type === 'server-error' ||
-        err?.type === 'socket-error' ||
-        err?.type === 'socket-closed'
+        isTransientSocketLoss || err?.type === 'server-error'
           ? 'PeerJS signaling unavailable — check your internet connection and retry.'
           : err?.type === 'browser-incompatible'
             ? 'WebRTC is not supported in this browser.'
             : err?.message || 'PeerJS host error.';
 
+      logP2P(
+        'HOST',
+        'Connection failure',
+        { roomCode: this.room.roomCode, errorType: err?.type ?? 'unknown', message },
+        'error',
+      );
+
       if (!this.registered) {
-        try {
-          peer.destroy();
-        } catch {
-          // ignore
-        }
-        this.peer = null;
+        this.destroyPeerSafely(peer);
       }
       this.callbacks.onStatusChange?.('error', message);
       this.callbacks.onError?.(message);
@@ -391,11 +640,13 @@ export class P2PHostSession {
 
     const handshakeTimeout = globalThis.setTimeout(() => {
       if (!handshakeCompleted && !this.closed) {
-        try {
-          conn.close();
-        } catch {
-          // ignore
-        }
+        logP2P(
+          'HOST',
+          'Guest handshake timed out',
+          { roomCode: this.room.roomCode, remotePeerId: conn.peer },
+          'warn',
+        );
+        this.closeConnSafely(conn);
       }
     }, P2P_HANDSHAKE_TIMEOUT_MS);
 
@@ -406,6 +657,7 @@ export class P2PHostSession {
       iceMonitorAttached = true;
 
       pc.addEventListener('iceconnectionstatechange', () => {
+        if (this.supersededConns.has(conn)) return;
         if (
           pc.iceConnectionState === 'failed' ||
           pc.iceConnectionState === 'closed'
@@ -414,16 +666,13 @@ export class P2PHostSession {
             this.dropClient(assignedClientId, 'disconnected');
           } else if (!handshakeCompleted) {
             globalThis.clearTimeout(handshakeTimeout);
-            try {
-              conn.close();
-            } catch {
-              // ignore
-            }
+            this.closeConnSafely(conn);
           }
         }
       });
 
       pc.addEventListener('connectionstatechange', () => {
+        if (this.supersededConns.has(conn)) return;
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
           if (assignedClientId) {
             this.dropClient(assignedClientId, 'disconnected');
@@ -436,6 +685,7 @@ export class P2PHostSession {
     monitorPeerConnection();
 
     conn.on('iceStateChanged', (iceState: string) => {
+      if (this.supersededConns.has(conn)) return;
       if (iceState === 'failed' || iceState === 'closed') {
         if (assignedClientId) {
           this.dropClient(assignedClientId, 'disconnected');
@@ -444,41 +694,75 @@ export class P2PHostSession {
     });
 
     conn.on('open', () => {
+      if (this.supersededConns.has(conn)) return;
       monitorPeerConnection();
     });
 
     conn.on('data', (raw: unknown) => {
-      if (this.closed) return;
+      if (this.closed || this.supersededConns.has(conn)) return;
       if (!isP2PClientToHostMessage(raw)) return;
 
       if (raw.type === 'join_request') {
         if (handshakeCompleted) return;
         globalThis.clearTimeout(handshakeTimeout);
 
+        logP2P('HOST', 'Join request received', {
+          roomCode: raw.roomCode,
+          clientId: raw.clientId,
+          remotePeerId: conn.peer,
+          username: raw.username,
+        });
+
+        // If a returning/reconnecting client already holds a stale slot, evict the stale connection cleanly
+        const existingClientForPeer = this.clientIdByPeerId.get(conn.peer);
+        if (existingClientForPeer) {
+          const existingPeerConn = this.connectionsByClientId.get(existingClientForPeer);
+          if (
+            existingClientForPeer === raw.clientId ||
+            !existingPeerConn ||
+            !existingPeerConn.open
+          ) {
+            this.dropClient(existingClientForPeer, 'disconnected');
+          } else {
+            this.sendToConn(conn, {
+              type: 'join_rejected',
+              reason: 'duplicate_player',
+              message: 'Duplicate peer connection rejected.',
+            });
+            return;
+          }
+        }
+
+        const existingConnForClient = this.connectionsByClientId.get(raw.clientId);
+        if (
+          existingConnForClient &&
+          existingConnForClient !== conn &&
+          (!existingConnForClient.open || existingConnForClient.peer === conn.peer)
+        ) {
+          this.dropClient(raw.clientId, 'disconnected');
+        }
+
         const validation = validateHostJoinRequest(this.room, raw);
         if (!validation.ok) {
+          logP2P(
+            'HOST',
+            'Join request rejected',
+            {
+              roomCode: this.room.roomCode,
+              clientId: raw.clientId,
+              reason: validation.reason,
+              message: validation.message,
+            },
+            'warn',
+          );
           this.sendToConn(conn, {
             type: 'join_rejected',
             reason: validation.reason ?? 'invalid_request',
             message: validation.message ?? 'Unable to join room.',
           });
           globalThis.setTimeout(() => {
-            try {
-              conn.close();
-            } catch {
-              // ignore
-            }
+            this.closeConnSafely(conn);
           }, 80);
-          return;
-        }
-
-        const existingConnForPeer = this.clientIdByPeerId.get(conn.peer);
-        if (existingConnForPeer) {
-          this.sendToConn(conn, {
-            type: 'join_rejected',
-            reason: 'duplicate_player',
-            message: 'Duplicate peer connection rejected.',
-          });
           return;
         }
 
@@ -495,6 +779,14 @@ export class P2PHostSession {
 
         const addedPlayer = this.room.players.find((p) => p.id === raw.clientId);
         const lobbySnap = this.getRoomSnapshot();
+
+        logP2P('HOST', 'Connection established with guest', {
+          roomCode: this.room.roomCode,
+          clientId: raw.clientId,
+          remotePeerId: conn.peer,
+          username: addedPlayer?.name ?? raw.username,
+          playerCount: lobbySnap.players.length,
+        });
 
         this.sendToConn(conn, {
           type: 'join_accepted',
@@ -544,14 +836,16 @@ export class P2PHostSession {
 
     conn.on('close', () => {
       globalThis.clearTimeout(handshakeTimeout);
-      if (assignedClientId) {
+      if (this.supersededConns.has(conn)) return;
+      if (assignedClientId && this.connectionsByClientId.get(assignedClientId) === conn) {
         this.dropClient(assignedClientId, 'disconnected');
       }
     });
 
     conn.on('error', () => {
       globalThis.clearTimeout(handshakeTimeout);
-      if (assignedClientId) {
+      if (this.supersededConns.has(conn)) return;
+      if (assignedClientId && this.connectionsByClientId.get(assignedClientId) === conn) {
         this.dropClient(assignedClientId, 'disconnected');
       }
     });
@@ -569,12 +863,10 @@ export class P2PHostSession {
     this.lastSeenByClientId.delete(clientId);
     this.peersNeedingKeyframe.delete(clientId);
     if (conn) {
-      this.clientIdByPeerId.delete(conn.peer);
-      try {
-        conn.close();
-      } catch {
-        // ignore
+      if (this.clientIdByPeerId.get(conn.peer) === clientId) {
+        this.clientIdByPeerId.delete(conn.peer);
       }
+      this.closeConnSafely(conn);
     }
     const prevCount = this.room.players.length;
     this.room = removePlayerFromHostRoom(this.room, clientId);
@@ -754,15 +1046,27 @@ export class P2PHostSession {
     this.callbacks.onLobbyChange?.(snap);
   }
 
-  closeRoom(reason = 'Host closed the room.'): void {
+  closeRoom(reason = 'Host closed the room.', immediate = false): void {
     if (this.closed) return;
     this.closed = true;
     this.registered = false;
     this.clearRegisterTimer();
+    this.clearReconnectTimer();
+    if (this.windowListenersCleanup) {
+      this.windowListenersCleanup();
+      this.windowListenersCleanup = null;
+    }
     if (this.pingMonitorTimer !== null) {
       globalThis.clearInterval(this.pingMonitorTimer);
       this.pingMonitorTimer = null;
     }
+
+    logP2P('HOST', 'Closing host room', {
+      roomCode: this.room.roomCode,
+      reason,
+      immediate,
+      activeGuests: this.connectionsByClientId.size,
+    });
 
     const activeConns = Array.from(this.connectionsByClientId.values());
     for (const conn of activeConns) {
@@ -773,15 +1077,14 @@ export class P2PHostSession {
     this.lastSeenByClientId.clear();
 
     const peerToDestroy = this.peer;
-    this.peer = null;
+    if (peerToDestroy) {
+      this.supersededPeers.add(peerToDestroy);
+      this.peer = null;
+    }
 
-    globalThis.setTimeout(() => {
+    const finalizeCleanup = () => {
       for (const conn of activeConns) {
-        try {
-          conn.close();
-        } catch {
-          // ignore
-        }
+        this.closeConnSafely(conn);
       }
       if (peerToDestroy) {
         try {
@@ -790,7 +1093,13 @@ export class P2PHostSession {
           // ignore
         }
       }
-    }, 60);
+    };
+
+    if (immediate || activeConns.length === 0) {
+      finalizeCleanup();
+    } else {
+      globalThis.setTimeout(finalizeCleanup, 60);
+    }
 
     this.callbacks.onStatusChange?.('disconnected', reason);
   }
@@ -833,6 +1142,7 @@ export class P2PGuestSession {
   readonly clientId: string;
   readonly guestPeerId: string;
   readonly roomCode: string;
+  private readonly rawRoomCode: string;
   private readonly username: string;
   private readonly skinId: string;
   private readonly password: string;
@@ -844,13 +1154,17 @@ export class P2PGuestSession {
   private conn: PeerLikeDataConnection | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly supersededPeers = new WeakSet<PeerLikeInstance>();
+  private readonly supersededConns = new WeakSet<PeerLikeDataConnection>();
   private lastPongAt = 0;
   private inputSeq = 0;
   private lastSentInputDir: Direction | null = null;
   private lastSentInputAt = 0;
   private lastDecodedGameSnapshot: P2PGameSnapshot | null = null;
   private lastKeyframeRequestAt = 0;
+  private connectingInFlight = false;
   private joined = false;
   private destroyed = false;
   private terminalReason: string | null = null;
@@ -859,6 +1173,7 @@ export class P2PGuestSession {
   constructor(params: CreateGuestSessionParams) {
     this.clientId = createClientId();
     this.guestPeerId = createGuestPeerId();
+    this.rawRoomCode = params.roomCode;
     this.roomCode = normalizeRoomCode(params.roomCode);
     this.username = params.username;
     this.skinId = params.skinId;
@@ -869,14 +1184,21 @@ export class P2PGuestSession {
   }
 
   connect(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.connectingInFlight) return;
     if (!isValidRoomCode(this.roomCode)) {
-      const msg = 'Enter a valid 6-character alphanumeric room code.';
+      const msg = 'Invalid room code — enter a valid 6-character alphanumeric room code.';
+      logP2P(
+        'GUEST',
+        'Connection failure',
+        { enteredCode: this.rawRoomCode, normalizedRoomCode: this.roomCode, reason: 'invalid_request', message: msg },
+        'warn',
+      );
       this.callbacks.onStatusChange?.('error', msg);
       this.callbacks.onJoinError?.('invalid_request', msg);
       return;
     }
 
+    this.connectingInFlight = true;
     this.terminalReason = null;
     this.joined = false;
     this.openConnectionAttempt();
@@ -884,6 +1206,7 @@ export class P2PGuestSession {
 
   retry(): void {
     if (this.destroyed) return;
+    this.connectingInFlight = false;
     this.cleanupConnectionOnly();
     this.reconnectAttempts = 0;
     this.connect();
@@ -898,6 +1221,10 @@ export class P2PGuestSession {
       globalThis.clearTimeout(this.handshakeTimer);
       this.handshakeTimer = null;
     }
+    if (this.reconnectTimer !== null) {
+      globalThis.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.pingTimer !== null) {
       globalThis.clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -906,21 +1233,25 @@ export class P2PGuestSession {
 
   private cleanupConnectionOnly(): void {
     this.clearTimers();
-    if (this.conn) {
+    const oldConn = this.conn;
+    this.conn = null;
+    if (oldConn) {
+      this.supersededConns.add(oldConn);
       try {
-        this.conn.close();
+        oldConn.close();
       } catch {
         // ignore
       }
-      this.conn = null;
     }
-    if (this.peer) {
+    const oldPeer = this.peer;
+    this.peer = null;
+    if (oldPeer) {
+      this.supersededPeers.add(oldPeer);
       try {
-        this.peer.destroy();
+        oldPeer.destroy();
       } catch {
         // ignore
       }
-      this.peer = null;
     }
   }
 
@@ -929,6 +1260,18 @@ export class P2PGuestSession {
     message: string,
   ): void {
     if (this.destroyed || this.joined) return;
+    this.connectingInFlight = false;
+    logP2P(
+      'GUEST',
+      'Connection failure',
+      {
+        roomCode: this.roomCode,
+        guestPeerId: this.guestPeerId,
+        reason,
+        message,
+      },
+      'error',
+    );
     this.cleanupConnectionOnly();
     this.callbacks.onStatusChange?.('error', message);
     this.callbacks.onJoinError?.(reason, message);
@@ -936,9 +1279,17 @@ export class P2PGuestSession {
 
   private openConnectionAttempt(): void {
     if (this.destroyed) return;
-    this.clearTimers();
+    this.cleanupConnectionOnly();
 
     const hostPeerId = roomCodeToPeerId(this.roomCode);
+    logP2P('GUEST', 'Host peer lookup & PeerJS initialization', {
+      enteredCode: this.rawRoomCode,
+      roomCode: this.roomCode,
+      hostPeerId,
+      guestPeerId: this.guestPeerId,
+      reconnectAttempt: this.reconnectAttempts,
+    });
+
     this.callbacks.onStatusChange?.(
       this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting',
       this.reconnectAttempts > 0
@@ -956,7 +1307,14 @@ export class P2PGuestSession {
         globalThis.clearTimeout(this.connectTimer);
       }
       this.connectTimer = globalThis.setTimeout(() => {
-        if (this.destroyed || this.joined || this.peer !== peer) return;
+        if (
+          this.destroyed ||
+          this.joined ||
+          this.peer !== peer ||
+          this.supersededPeers.has(peer)
+        ) {
+          return;
+        }
         this.failBeforeJoin('timeout', buildTimeoutMessage());
       }, timeoutMs);
     };
@@ -964,12 +1322,17 @@ export class P2PGuestSession {
     scheduleTimeout(
       P2P_HOST_REGISTER_TIMEOUT_MS,
       () =>
-        `PeerJS signaling unavailable — timed out connecting to signaling server for room ${this.roomCode}.`,
+        `Connection Timeout — Timed out connecting to PeerJS signaling server for room ${this.roomCode}.`,
     );
 
     peer.on('open', () => {
-      if (this.destroyed || this.peer !== peer) return;
+      if (this.destroyed || this.peer !== peer || this.supersededPeers.has(peer)) return;
       signalingOpened = true;
+      logP2P('GUEST', 'Connection attempt to host peer', {
+        guestPeerId: peer.id || this.guestPeerId,
+        hostPeerId,
+        roomCode: this.roomCode,
+      });
       this.callbacks.onStatusChange?.(
         this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting',
         `Connecting over WebRTC to room ${this.roomCode}...`,
@@ -979,9 +1342,9 @@ export class P2PGuestSession {
         const pc = this.conn?.peerConnection;
         const iceState = pc?.iceConnectionState;
         if (iceState === 'checking' || iceState === 'new') {
-          return `WebRTC ICE negotiation timed out connecting to room ${this.roomCode}. Host may be behind a strict NAT/firewall or offline.`;
+          return `Connection Timeout — WebRTC ICE negotiation timed out connecting to room ${this.roomCode}. Host may be behind a strict NAT/firewall or offline.`;
         }
-        return `Host Unavailable — Timed out establishing WebRTC DataChannel to room ${this.roomCode}.`;
+        return `Connection Timeout — Timed out establishing WebRTC DataChannel to room ${this.roomCode}.`;
       });
 
       const conn = peer.connect(hostPeerId, {
@@ -990,7 +1353,7 @@ export class P2PGuestSession {
       this.conn = conn;
 
       const handleIceOrPeerFailure = (kind: 'ice' | 'peer') => {
-        if (this.destroyed || this.conn !== conn) return;
+        if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
         if (!this.joined) {
           const msg =
             kind === 'ice'
@@ -998,45 +1361,51 @@ export class P2PGuestSession {
               : `WebRTC connection failed connecting to room ${this.roomCode}.`;
           this.failBeforeJoin('network', msg);
         } else if (!this.terminalReason) {
-          this.handleUnexpectedDrop('WebRTC connection lost (Host Disconnected).');
+          this.handleUnexpectedDrop('Disconnected Peer — WebRTC connection lost.');
         }
       };
 
       const pc = conn.peerConnection;
       if (pc && typeof pc.addEventListener === 'function') {
         pc.addEventListener('iceconnectionstatechange', () => {
-          if (this.destroyed || this.conn !== conn) return;
+          if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
           if (pc.iceConnectionState === 'failed') {
             handleIceOrPeerFailure('ice');
           } else if (pc.iceConnectionState === 'closed' && this.joined && !this.terminalReason) {
-            this.handleUnexpectedDrop('WebRTC connection closed (Host Disconnected).');
+            this.handleUnexpectedDrop('Disconnected Peer — WebRTC connection closed.');
           }
         });
         pc.addEventListener('connectionstatechange', () => {
-          if (this.destroyed || this.conn !== conn) return;
+          if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
           if (pc.connectionState === 'failed') {
             handleIceOrPeerFailure('peer');
           } else if (pc.connectionState === 'closed' && this.joined && !this.terminalReason) {
-            this.handleUnexpectedDrop('WebRTC connection closed (Host Disconnected).');
+            this.handleUnexpectedDrop('Disconnected Peer — WebRTC connection closed.');
           }
         });
       }
 
       conn.on('iceStateChanged', (iceState: string) => {
-        if (this.destroyed || this.conn !== conn) return;
+        if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
         if (iceState === 'failed') {
           handleIceOrPeerFailure('ice');
         } else if (iceState === 'closed' && this.joined && !this.terminalReason) {
-          this.handleUnexpectedDrop('ICE connection closed (Host Disconnected).');
+          this.handleUnexpectedDrop('Disconnected Peer — ICE connection closed.');
         }
       });
 
       conn.on('open', () => {
-        if (this.destroyed || this.conn !== conn) return;
+        if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
         if (this.connectTimer !== null) {
           globalThis.clearTimeout(this.connectTimer);
           this.connectTimer = null;
         }
+
+        logP2P('GUEST', 'WebRTC DataChannel open — sending join_request handshake', {
+          roomCode: this.roomCode,
+          hostPeerId,
+          clientId: this.clientId,
+        });
 
         this.callbacks.onStatusChange?.(
           'connecting',
@@ -1044,10 +1413,17 @@ export class P2PGuestSession {
         );
 
         this.handshakeTimer = globalThis.setTimeout(() => {
-          if (this.destroyed || this.joined || this.conn !== conn) return;
+          if (
+            this.destroyed ||
+            this.joined ||
+            this.conn !== conn ||
+            this.supersededConns.has(conn)
+          ) {
+            return;
+          }
           this.failBeforeJoin(
             'timeout',
-            `Host Unavailable — Handshake timed out before host of room ${this.roomCode} responded.`,
+            `Connection Timeout — Handshake timed out before host of room ${this.roomCode} responded.`,
           );
         }, P2P_HANDSHAKE_TIMEOUT_MS);
 
@@ -1063,26 +1439,26 @@ export class P2PGuestSession {
       });
 
       conn.on('data', (raw: unknown) => {
-        if (this.destroyed || this.conn !== conn) return;
+        if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
         if (!isP2PHostToClientMessage(raw)) return;
         this.handleHostMessage(raw);
       });
 
       conn.on('close', () => {
-        if (this.destroyed || this.conn !== conn) return;
+        if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
         if (this.terminalReason) return;
         if (this.joined) {
-          this.handleUnexpectedDrop('Host Disconnected.');
+          this.handleUnexpectedDrop('Disconnected Peer — Host connection closed.');
         } else {
           this.failBeforeJoin(
             'host_unavailable',
-            `Host Unavailable — Connection to room ${this.roomCode} closed before handshake completed.`,
+            `Disconnected Peer — Connection to room ${this.roomCode} closed before handshake completed.`,
           );
         }
       });
 
       conn.on('error', (err?: { type?: string; message?: string }) => {
-        if (this.destroyed || this.conn !== conn) return;
+        if (this.destroyed || this.conn !== conn || this.supersededConns.has(conn)) return;
         if (!this.joined) {
           const detail = err?.message ? ` (${err.message})` : '';
           this.failBeforeJoin(
@@ -1090,13 +1466,31 @@ export class P2PGuestSession {
             `WebRTC connection failed for room ${this.roomCode}${detail}.`,
           );
         } else if (!this.terminalReason) {
-          this.handleUnexpectedDrop('Host Disconnected.');
+          this.handleUnexpectedDrop('Disconnected Peer — Host connection lost.');
         }
       });
     });
 
+    peer.on('disconnected', () => {
+      if (this.destroyed || this.peer !== peer || this.supersededPeers.has(peer)) return;
+      logP2P(
+        'GUEST',
+        'Guest PeerJS signaling disconnected',
+        { roomCode: this.roomCode, joined: this.joined },
+        'warn',
+      );
+      if (this.joined && !peer.destroyed) {
+        // Active WebRTC DataChannel stays alive; gently reconnect signaling socket in background
+        try {
+          peer.reconnect();
+        } catch {
+          // ignore
+        }
+      }
+    });
+
     peer.on('close', () => {
-      if (this.destroyed || this.peer !== peer) return;
+      if (this.destroyed || this.peer !== peer || this.supersededPeers.has(peer)) return;
       if (!this.joined && !this.terminalReason) {
         this.failBeforeJoin(
           'network',
@@ -1106,11 +1500,11 @@ export class P2PGuestSession {
     });
 
     peer.on('error', (err: { type?: string; message?: string }) => {
-      if (this.destroyed || this.peer !== peer) return;
+      if (this.destroyed || this.peer !== peer || this.supersededPeers.has(peer)) return;
       if (err?.type === 'peer-unavailable') {
         this.failBeforeJoin(
           'host_unavailable',
-          `Host not registered or offline — Room ${this.roomCode} does not exist.`,
+          `Host Unavailable — Host not registered or offline. Room ${this.roomCode} does not exist.`,
         );
         return;
       }
@@ -1130,7 +1524,11 @@ export class P2PGuestSession {
                   : `PeerJS signaling error: ${err?.message || 'Unable to register client.'}`;
         this.failBeforeJoin('network', msg);
       } else if (!this.terminalReason) {
-        this.handleUnexpectedDrop('Host Disconnected.');
+        if (err?.type === 'network') {
+          // Signaling socket dropped while joined; direct DataChannel may remain intact via heartbeat monitor.
+          return;
+        }
+        this.handleUnexpectedDrop('Disconnected Peer — Host connection lost.');
       }
     });
   }
@@ -1142,17 +1540,31 @@ export class P2PGuestSession {
           globalThis.clearTimeout(this.handshakeTimer);
           this.handshakeTimer = null;
         }
+        this.connectingInFlight = false;
         this.joined = true;
         this.reconnectAttempts = 0;
         this.lastPongAt = Date.now();
         this.lastDecodedGameSnapshot = msg.game;
+        logP2P('GUEST', 'Connection established — joined room', {
+          roomCode: msg.lobby.room.roomCode,
+          roomName: msg.lobby.room.roomName,
+          assignedPlayerId: msg.assignedPlayerId,
+          playerCount: msg.lobby.players.length,
+        });
         this.startHeartbeat();
         this.callbacks.onStatusChange?.('connected', `Connected to ${msg.lobby.room.roomName}`);
         this.callbacks.onJoinSuccess?.(msg.assignedPlayerId, msg.lobby, msg.game);
         break;
       }
       case 'join_rejected': {
+        this.connectingInFlight = false;
         this.terminalReason = msg.message;
+        logP2P(
+          'GUEST',
+          'Connection failure',
+          { roomCode: this.roomCode, reason: msg.reason, message: msg.message },
+          'warn',
+        );
         this.cleanupConnectionOnly();
         this.callbacks.onStatusChange?.('error', msg.message);
         this.callbacks.onJoinError?.(msg.reason, msg.message);
@@ -1210,6 +1622,7 @@ export class P2PGuestSession {
         break;
       }
       case 'kicked': {
+        this.connectingInFlight = false;
         this.terminalReason = msg.reason;
         this.cleanupConnectionOnly();
         this.callbacks.onStatusChange?.('disconnected', msg.reason);
@@ -1217,6 +1630,7 @@ export class P2PGuestSession {
         break;
       }
       case 'room_closed': {
+        this.connectingInFlight = false;
         this.terminalReason = msg.reason;
         this.cleanupConnectionOnly();
         this.callbacks.onStatusChange?.('disconnected', msg.reason);
@@ -1240,7 +1654,7 @@ export class P2PGuestSession {
     this.pingTimer = globalThis.setInterval(() => {
       if (this.destroyed || !this.conn || !this.conn.open) return;
       if (Date.now() - this.lastPongAt > P2P_HEARTBEAT_TIMEOUT_MS) {
-        this.handleUnexpectedDrop('Host Disconnected (connection timed out).');
+        this.handleUnexpectedDrop('Connection Timeout — Host heartbeat timed out.');
         return;
       }
       try {
@@ -1260,8 +1674,16 @@ export class P2PGuestSession {
     if (this.reconnectAttempts < P2P_MAX_RECONNECT_ATTEMPTS) {
       this.reconnectAttempts += 1;
       this.joined = false;
+      this.connectingInFlight = true;
+      logP2P(
+        'GUEST',
+        'Unexpected drop — attempting reconnect',
+        { roomCode: this.roomCode, attempt: this.reconnectAttempts, reason },
+        'warn',
+      );
       this.cleanupConnectionOnly();
-      globalThis.setTimeout(() => {
+      this.reconnectTimer = globalThis.setTimeout(() => {
+        this.reconnectTimer = null;
         if (!this.destroyed && !this.terminalReason) {
           this.openConnectionAttempt();
         }
@@ -1269,7 +1691,9 @@ export class P2PGuestSession {
       return;
     }
 
+    this.connectingInFlight = false;
     this.terminalReason = reason;
+    logP2P('GUEST', 'Connection failure', { roomCode: this.roomCode, reason }, 'error');
     this.cleanupConnectionOnly();
     this.callbacks.onStatusChange?.('disconnected', reason);
     this.callbacks.onHostDisconnected?.(reason);
@@ -1299,23 +1723,32 @@ export class P2PGuestSession {
     }
   }
 
-  leaveRoom(): void {
+  leaveRoom(immediate = false): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.connectingInFlight = false;
     this.terminalReason = 'Left room.';
+    this.clearTimers();
+
+    let sentLeave = false;
     if (this.conn && this.conn.open) {
       try {
         this.conn.send({
           type: 'leave_room',
           clientId: this.clientId,
         } satisfies P2PClientToHostMessage);
+        sentLeave = true;
       } catch {
-        // ignore
+        sentLeave = false;
       }
     }
-    globalThis.setTimeout(() => {
+    if (immediate || !sentLeave) {
       this.cleanupConnectionOnly();
-    }, 45);
+    } else {
+      globalThis.setTimeout(() => {
+        this.cleanupConnectionOnly();
+      }, 45);
+    }
   }
 }
 
