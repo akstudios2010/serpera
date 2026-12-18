@@ -19,6 +19,8 @@ import {
   type MultiplayerOption,
   type RoomActionHandle,
 } from './components/MenuScreens';
+import { MultiplayerArenaHud } from './components/MultiplayerArenaHud';
+import type { MultiplayerEntryTab } from './components/MultiplayerRoomScreen';
 import {
   OpenWorldHud,
   type OpenWorldLeaderboardEntry,
@@ -144,6 +146,31 @@ import {
   stepParticlePool,
   type ParticlePool,
 } from './game/particles';
+import {
+  addLateJoinPlayerToP2PGame,
+  advanceP2PGameState,
+  createInitialP2PGameState,
+  disconnectP2PPlayer,
+  endP2PGameState,
+  enqueueP2PPlayerDirection,
+  P2P_ARENA_COLS,
+  P2P_ARENA_ROWS,
+  p2pSnapshotToRenderState,
+  toP2PGameSnapshot,
+  type P2PGameState,
+} from './game/p2pEngine';
+import {
+  P2PGuestSession,
+  P2PHostSession,
+  type P2PConnectionStatus,
+} from './game/p2pNetwork';
+import {
+  P2P_STATE_BROADCAST_MS,
+  shouldApplyP2PStateUpdate,
+  type P2PGameSnapshot,
+  type P2PLobbySnapshot,
+  type P2PRoundEvent,
+} from './game/p2pProtocol';
 import {
   getEffectiveIntervalMs,
   getPowerUpHudRatios,
@@ -470,6 +497,19 @@ export default function App() {
     useState<PendingLaunchAction | null>(null);
 
   const [roomFocusIndex, setRoomFocusIndex] = useState<number>(0);
+  const [p2pEntryTab, setP2pEntryTab] = useState<MultiplayerEntryTab>('create');
+  const [p2pRole, setP2pRole] = useState<'none' | 'host' | 'guest'>('none');
+  const [p2pLocalPlayerId, setP2pLocalPlayerId] = useState<string | null>(null);
+  const [p2pLobby, setP2pLobby] = useState<P2PLobbySnapshot | null>(null);
+  const [p2pConnectionStatus, setP2pConnectionStatus] =
+    useState<P2PConnectionStatus>('idle');
+  const [p2pStatusMessage, setP2pStatusMessage] = useState<string | null>(null);
+  const [p2pErrorMessage, setP2pErrorMessage] = useState<string | null>(null);
+  const [p2pNoticeMessage, setP2pNoticeMessage] = useState<string | null>(null);
+  const [p2pPingMs, setP2pPingMs] = useState<number | null>(null);
+  const [p2pHudSnapshot, setP2pHudSnapshot] = useState<P2PGameSnapshot | null>(
+    null,
+  );
   const [settingsFocusRow, setSettingsFocusRow] = useState<number>(0);
   const [pauseSelectedIndex, setPauseSelectedIndex] = useState(0);
   const [gameOverSelectedIndex, setGameOverSelectedIndex] = useState(0);
@@ -581,6 +621,25 @@ export default function App() {
   const pendingLaunchRef = useRef<PendingLaunchAction | null>(pendingLaunch);
 
   const roomFocusIndexRef = useRef<number>(roomFocusIndex);
+  const p2pRoleRef = useRef<'none' | 'host' | 'guest'>(p2pRole);
+  const p2pLocalPlayerIdRef = useRef<string | null>(p2pLocalPlayerId);
+  const p2pLobbyRef = useRef<P2PLobbySnapshot | null>(p2pLobby);
+  const p2pConnectionStatusRef = useRef<P2PConnectionStatus>(p2pConnectionStatus);
+  const hostSessionRef = useRef<P2PHostSession | null>(null);
+  const guestSessionRef = useRef<P2PGuestSession | null>(null);
+  const p2pHostGameRef = useRef<P2PGameState | null>(null);
+  const p2pLatestSnapshotRef = useRef<P2PGameSnapshot | null>(null);
+  const p2pLastSnapshotAtRef = useRef<number>(0);
+  const p2pLastBroadcastAtRef = useRef<number>(0);
+  const p2pLastHudSyncAtRef = useRef<number>(0);
+  const p2pLocalInputSeqRef = useRef<number>(0);
+  const p2pLastJoinAttemptRef = useRef<{
+    username: string;
+    roomCode: string;
+    password: string;
+  } | null>(null);
+  const p2pAppliedSeqRef = useRef<number>(0);
+  const p2pAppliedTickRef = useRef<number>(0);
   const settingsFocusRowRef = useRef<number>(settingsFocusRow);
   const pauseSelectedRef = useRef<number>(pauseSelectedIndex);
   const gameOverSelectedRef = useRef<number>(gameOverSelectedIndex);
@@ -1347,19 +1406,22 @@ export default function App() {
       limitedMatchRef.current?.snake.score ??
       openWorldMatchRef.current?.snakes[0]?.score ??
       snake3dStateRef.current?.snakes[0]?.score ??
-      0;
+      (p2pLatestSnapshotRef.current?.snakes.find(
+        (s) => s.id === p2pLocalPlayerIdRef.current,
+      )?.score ?? 0);
 
     const musicContext =
       gameMode === 'bots' ||
       gameMode === 'level' ||
       gameMode === 'openworld' ||
-      gameMode === '3d'
+      gameMode === '3d' ||
+      gameMode === 'p2p'
         ? 'bots'
         : 'single';
 
     if (isMenu) {
       soundManager.setMusicState('menu', false, 0);
-    } else if (gameState === 'playing') {
+    } else if (gameState === 'playing' || (gameMode === 'p2p' && gameState === 'paused')) {
       soundManager.setMusicState(musicContext, false, currentLiveScore);
     } else if (gameState === 'paused') {
       soundManager.setMusicState(musicContext, true, currentLiveScore);
@@ -1636,6 +1698,11 @@ export default function App() {
       limitedMatch: limitedMatchRef.current,
       openWorldMatch: openWorldMatchRef.current,
       snake3d: snake3dStateRef.current,
+      p2pRole: p2pRoleRef.current,
+      p2pLocalPlayerId: p2pLocalPlayerIdRef.current,
+      p2pConnectionStatus: p2pConnectionStatusRef.current,
+      p2pLobby: p2pLobbyRef.current,
+      p2pSnapshot: p2pLatestSnapshotRef.current,
       settings: settingsRef.current,
       ownedSkins: saveDataRef.current.ownedSkins,
       highScore: highScoreRef.current,
@@ -1648,7 +1715,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const handleBeforeUnload = () => {
+      hostSessionRef.current?.closeRoom('Host closed browser tab.');
+      guestSessionRef.current?.leaveRoom();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      hostSessionRef.current?.closeRoom('Session closed.');
+      guestSessionRef.current?.leaveRoom();
       if (lockedLevelTimerRef.current !== null) {
         window.clearTimeout(lockedLevelTimerRef.current);
         lockedLevelTimerRef.current = null;
@@ -2300,8 +2375,132 @@ export default function App() {
     }
   }, [commitSaveData, flushBufferedProgress]);
 
+  const teardownP2PSession = useCallback((notice?: string | null) => {
+    if (hostSessionRef.current) {
+      hostSessionRef.current.closeRoom(notice ?? 'Host closed the room.');
+      hostSessionRef.current = null;
+    }
+    if (guestSessionRef.current) {
+      guestSessionRef.current.leaveRoom();
+      guestSessionRef.current = null;
+    }
+    p2pHostGameRef.current = null;
+    p2pLatestSnapshotRef.current = null;
+    p2pLastSnapshotAtRef.current = 0;
+    p2pLastBroadcastAtRef.current = 0;
+    p2pLastHudSyncAtRef.current = 0;
+    p2pLocalInputSeqRef.current = 0;
+    p2pAppliedSeqRef.current = 0;
+    p2pAppliedTickRef.current = 0;
+    p2pLobbyRef.current = null;
+    p2pRoleRef.current = 'none';
+    p2pLocalPlayerIdRef.current = null;
+    p2pConnectionStatusRef.current = 'idle';
+    setP2pLobby(null);
+    setP2pRole('none');
+    setP2pLocalPlayerId(null);
+    setP2pConnectionStatus('idle');
+    setP2pStatusMessage(null);
+    setP2pErrorMessage(null);
+    setP2pPingMs(null);
+    setP2pHudSnapshot(null);
+    if (notice !== undefined) {
+      setP2pNoticeMessage(notice);
+    }
+  }, []);
+
+  const playP2PRoundEvents = useCallback((events: P2PRoundEvent[]) => {
+    if (!events || events.length === 0) return;
+    const localId = p2pLocalPlayerIdRef.current;
+    const currentSettings = settingsRef.current;
+    for (const ev of events) {
+      if (ev.type === 'eat') {
+        if (currentSettings.vfx.eatParticles) {
+          spawnEatBurst(
+            particlePoolRef.current,
+            ev.x,
+            ev.y,
+            10,
+            Math.random,
+            undefined,
+            ev.foodKind,
+          );
+        }
+        if (ev.playerId === localId) {
+          soundManager.playEat();
+        }
+      } else if (ev.type === 'powerup') {
+        if (currentSettings.vfx.eatParticles) {
+          spawnEatBurst(
+            particlePoolRef.current,
+            ev.x,
+            ev.y,
+            14,
+            Math.random,
+            ev.color ?? '#38BDF8',
+          );
+        }
+        if (ev.playerId === localId) {
+          if (ev.powerUpKind === 'magnet') soundManager.playMagnetPickup();
+          else if (ev.powerUpKind === 'speed') soundManager.playSpeedPickup();
+          else soundManager.playShieldPickup();
+        }
+      } else if (ev.type === 'kill') {
+        if (currentSettings.vfx.collisionImpact) {
+          spawnEatBurst(
+            particlePoolRef.current,
+            ev.x,
+            ev.y,
+            18,
+            Math.random,
+            '#F43F5E',
+          );
+        }
+        if (ev.playerId === localId) {
+          soundManager.playCollision();
+        } else if (ev.killerId === localId) {
+          soundManager.playAchievement();
+        }
+      }
+    }
+  }, []);
+
+  const launchP2PArenaUI = useCallback(
+    (initialSnapshot: P2PGameSnapshot) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      const { width, height } = viewportRef.current;
+      gridRef.current = fitGridToViewport(
+        initialSnapshot.cols,
+        initialSnapshot.rows,
+        width,
+        height,
+      );
+      p2pLatestSnapshotRef.current = initialSnapshot;
+      p2pLastSnapshotAtRef.current = performance.now();
+      p2pLastHudSyncAtRef.current = performance.now();
+      p2pAppliedSeqRef.current = initialSnapshot.seq;
+      p2pAppliedTickRef.current = initialSnapshot.tick;
+      setP2pHudSnapshot(initialSnapshot);
+      clearParticlePool(particlePoolRef.current);
+      bgOpacityRef.current = 0;
+      gameModeRef.current = 'p2p';
+      setGameMode('p2p');
+      const targetState: GameState =
+        initialSnapshot.status === 'ended' ? 'gameover' : 'playing';
+      gameStateRef.current = targetState;
+      syncCursorVisibility();
+      setGameState(targetState);
+    },
+    [syncCursorVisibility],
+  );
+
   const goToMainMenu = useCallback(() => {
     abandonMidMatchIfNeeded();
+    if (gameModeRef.current === 'p2p' || p2pRoleRef.current !== 'none') {
+      teardownP2PSession();
+    }
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -2334,10 +2533,13 @@ export default function App() {
     gameStateRef.current = 'title';
     syncCursorVisibility();
     setGameState('title');
-  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud]);
+  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud, teardownP2PSession]);
 
   const goToPlayzone = useCallback(() => {
     abandonMidMatchIfNeeded();
+    if (gameModeRef.current === 'p2p' || p2pRoleRef.current !== 'none') {
+      teardownP2PSession();
+    }
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -2368,7 +2570,7 @@ export default function App() {
     gameStateRef.current = 'playzone';
     syncCursorVisibility();
     setGameState('playzone');
-  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud]);
+  }, [abandonMidMatchIfNeeded, resetMatchLiveStats, syncAbilityHud, syncCursorVisibility, syncLevelObjectiveHud, syncPowerUpHud, teardownP2PSession]);
 
   const goToLevelSelect = useCallback(() => {
     abandonMidMatchIfNeeded();
@@ -3375,16 +3577,359 @@ export default function App() {
     }
   }, []);
 
+  const handleCreateP2PRoom = useCallback(
+    (params: {
+      username: string;
+      roomName: string;
+      password: string;
+      maxPlayers: number;
+      roundSeconds: number;
+    }) => {
+      soundManager.playMenuSelect();
+      teardownP2PSession(null);
+      setP2pErrorMessage(null);
+      p2pConnectionStatusRef.current = 'connecting';
+      setP2pConnectionStatus('connecting');
+      setP2pStatusMessage('Connecting to PeerJS signaling...');
+
+      const session = new P2PHostSession({
+        roomName: params.roomName,
+        username: params.username,
+        skinId: settingsRef.current.selectedSkinId,
+        password: params.password,
+        maxPlayers: params.maxPlayers,
+        roundSeconds: params.roundSeconds,
+        callbacks: {
+          onStatusChange: (status, note) => {
+            p2pConnectionStatusRef.current = status;
+            setP2pConnectionStatus(status);
+            setP2pStatusMessage(note);
+          },
+          onLobbyChange: (lobby) => {
+            p2pLobbyRef.current = lobby;
+            setP2pLobby(lobby);
+          },
+          onPlayerJoined: (playerId, playerName, skinId) => {
+            soundManager.playMenuMove();
+            if (
+              p2pHostGameRef.current &&
+              p2pHostGameRef.current.status === 'playing'
+            ) {
+              const nextGame = addLateJoinPlayerToP2PGame(
+                p2pHostGameRef.current,
+                {
+                  id: playerId,
+                  name: playerName,
+                  skinId,
+                  isHost: false,
+                  connected: true,
+                  joinedAt: Date.now(),
+                  pingMs: null,
+                },
+              );
+              p2pHostGameRef.current = nextGame;
+              const snap = toP2PGameSnapshot(nextGame, []);
+              p2pLatestSnapshotRef.current = snap;
+              p2pLastSnapshotAtRef.current = performance.now();
+              setP2pHudSnapshot(snap);
+              hostSessionRef.current?.broadcastGameSnapshot(snap);
+            }
+          },
+          onPlayerLeft: (playerId) => {
+            if (p2pHostGameRef.current) {
+              const nextGame = disconnectP2PPlayer(
+                p2pHostGameRef.current,
+                playerId,
+              );
+              p2pHostGameRef.current = nextGame;
+              const snap = toP2PGameSnapshot(nextGame, []);
+              p2pLatestSnapshotRef.current = snap;
+              setP2pHudSnapshot(snap);
+              hostSessionRef.current?.broadcastGameSnapshot(snap);
+            }
+          },
+          onPlayerInput: (playerId, direction, seq) => {
+            if (p2pHostGameRef.current) {
+              p2pHostGameRef.current = enqueueP2PPlayerDirection(
+                p2pHostGameRef.current,
+                playerId,
+                direction,
+                seq,
+              );
+            }
+          },
+          onError: (message) => {
+            setP2pErrorMessage(message);
+          },
+        },
+      });
+
+      hostSessionRef.current = session;
+      p2pRoleRef.current = 'host';
+      setP2pRole('host');
+      p2pLocalPlayerIdRef.current = session.hostId;
+      setP2pLocalPlayerId(session.hostId);
+      const initialLobby = session.getRoomSnapshot();
+      p2pLobbyRef.current = initialLobby;
+      setP2pLobby(initialLobby);
+      session.start();
+    },
+    [teardownP2PSession],
+  );
+
+  const handleJoinP2PRoom = useCallback(
+    (params: { username: string; roomCode: string; password: string }) => {
+      soundManager.playMenuSelect();
+      p2pLastJoinAttemptRef.current = { ...params };
+      teardownP2PSession(null);
+      setP2pErrorMessage(null);
+      p2pConnectionStatusRef.current = 'connecting';
+      setP2pConnectionStatus('connecting');
+      setP2pStatusMessage('Establishing WebRTC connection...');
+
+      const session = new P2PGuestSession({
+        roomCode: params.roomCode,
+        username: params.username,
+        skinId: settingsRef.current.selectedSkinId,
+        password: params.password,
+        callbacks: {
+          onStatusChange: (status, note) => {
+            p2pConnectionStatusRef.current = status;
+            setP2pConnectionStatus(status);
+            setP2pStatusMessage(note);
+          },
+          onJoinSuccess: (playerId, lobby, initialGame) => {
+            soundManager.playVictory();
+            p2pRoleRef.current = 'guest';
+            setP2pRole('guest');
+            p2pLocalPlayerIdRef.current = playerId;
+            setP2pLocalPlayerId(playerId);
+            p2pLobbyRef.current = lobby;
+            setP2pLobby(lobby);
+            setP2pErrorMessage(null);
+            if (initialGame) {
+              launchP2PArenaUI(initialGame);
+            }
+          },
+          onJoinError: (_reason, message) => {
+            soundManager.playCollision();
+            setP2pErrorMessage(message);
+          },
+          onLobbyChange: (lobby) => {
+            p2pLobbyRef.current = lobby;
+            setP2pLobby(lobby);
+          },
+          onGameState: (game) => {
+            if (
+              !shouldApplyP2PStateUpdate(
+                p2pAppliedTickRef.current,
+                p2pAppliedSeqRef.current,
+                game.tick,
+                game.seq,
+              )
+            ) {
+              return;
+            }
+            p2pAppliedTickRef.current = game.tick;
+            p2pAppliedSeqRef.current = game.seq;
+            const prevStatus = p2pLatestSnapshotRef.current?.status;
+            const nowMs = performance.now();
+            p2pLatestSnapshotRef.current = game;
+            p2pLastSnapshotAtRef.current = nowMs;
+
+            if (game.events.length > 0) {
+              playP2PRoundEvents(game.events);
+            }
+
+            if (
+              gameModeRef.current !== 'p2p' ||
+              (game.status === 'playing' && prevStatus === 'ended')
+            ) {
+              launchP2PArenaUI(game);
+              return;
+            }
+
+            if (game.status === 'ended' && prevStatus !== 'ended') {
+              soundManager.playVictory();
+              p2pLastHudSyncAtRef.current = nowMs;
+              setP2pHudSnapshot(game);
+              gameStateRef.current = 'gameover';
+              syncCursorVisibility();
+              setGameState('gameover');
+            } else if (
+              game.events.length > 0 ||
+              nowMs - p2pLastHudSyncAtRef.current >= 120
+            ) {
+              p2pLastHudSyncAtRef.current = nowMs;
+              setP2pHudSnapshot(game);
+            }
+          },
+          onReturnToLobby: (lobby) => {
+            soundManager.playMenuSelect();
+            p2pHostGameRef.current = null;
+            p2pLatestSnapshotRef.current = null;
+            p2pAppliedSeqRef.current = 0;
+            p2pAppliedTickRef.current = 0;
+            setP2pHudSnapshot(null);
+            p2pLobbyRef.current = lobby;
+            setP2pLobby(lobby);
+            gameModeRef.current = 'single';
+            setGameMode('single');
+            gameStateRef.current = 'room';
+            syncCursorVisibility();
+            setGameState('room');
+          },
+          onHostDisconnected: (reason) => {
+            soundManager.playCollision();
+            teardownP2PSession(reason || 'Host disconnected from the room.');
+            gameModeRef.current = 'single';
+            setGameMode('single');
+            multiplayerSelectedRef.current = 0;
+            setMultiplayerSelectedIndex(0);
+            gameStateRef.current = 'multiplayer';
+            syncCursorVisibility();
+            setGameState('multiplayer');
+          },
+          onKicked: (reason) => {
+            soundManager.playCollision();
+            teardownP2PSession(reason || 'You were kicked from the room.');
+            gameModeRef.current = 'single';
+            setGameMode('single');
+            multiplayerSelectedRef.current = 0;
+            setMultiplayerSelectedIndex(0);
+            gameStateRef.current = 'multiplayer';
+            syncCursorVisibility();
+            setGameState('multiplayer');
+          },
+          onPingUpdate: (ping) => {
+            setP2pPingMs(ping);
+          },
+        },
+      });
+
+      guestSessionRef.current = session;
+      p2pRoleRef.current = 'guest';
+      setP2pRole('guest');
+      session.connect();
+    },
+    [launchP2PArenaUI, playP2PRoundEvents, syncCursorVisibility, teardownP2PSession],
+  );
+
+  const handleRetryP2PJoin = useCallback(() => {
+    if (p2pLastJoinAttemptRef.current) {
+      handleJoinP2PRoom(p2pLastJoinAttemptRef.current);
+    }
+  }, [handleJoinP2PRoom]);
+
+  const handleStartP2PGame = useCallback(() => {
+    if (p2pRoleRef.current !== 'host' || !hostSessionRef.current) return;
+    const lobby = hostSessionRef.current.getRoomSnapshot();
+    if (lobby.players.length < 1) return;
+    soundManager.playMenuSelect();
+    const nextRoundSeq =
+      Math.max(
+        p2pHostGameRef.current?.seq ?? 0,
+        p2pLatestSnapshotRef.current?.seq ?? 0,
+        p2pAppliedSeqRef.current,
+      ) + 1;
+    const initialGame = createInitialP2PGameState(lobby.players, {
+      cols: P2P_ARENA_COLS,
+      rows: P2P_ARENA_ROWS,
+      roundSeconds: lobby.room.roundSeconds,
+      initialSeq: nextRoundSeq,
+    });
+    p2pHostGameRef.current = initialGame;
+    const snap = toP2PGameSnapshot(initialGame, []);
+    p2pLastBroadcastAtRef.current = performance.now();
+    hostSessionRef.current.setPhaseAndBroadcastGame(snap);
+    launchP2PArenaUI(snap);
+  }, [launchP2PArenaUI]);
+
+  const handleRenameP2PRoom = useCallback((nextName: string) => {
+    soundManager.playMenuSelect();
+    hostSessionRef.current?.renameRoom(nextName);
+  }, []);
+
+  const handleKickP2PPlayer = useCallback((playerId: string) => {
+    soundManager.playMenuSelect();
+    hostSessionRef.current?.kickPlayer(playerId);
+  }, []);
+
+  const handleEndP2PMatch = useCallback(() => {
+    if (
+      p2pRoleRef.current !== 'host' ||
+      !hostSessionRef.current ||
+      !p2pHostGameRef.current
+    ) {
+      return;
+    }
+    soundManager.playVictory();
+    const endedGame = endP2PGameState(p2pHostGameRef.current);
+    p2pHostGameRef.current = endedGame;
+    const snap = toP2PGameSnapshot(endedGame, []);
+    p2pLatestSnapshotRef.current = snap;
+    p2pLastBroadcastAtRef.current = performance.now();
+    p2pLastHudSyncAtRef.current = performance.now();
+    setP2pHudSnapshot(snap);
+    hostSessionRef.current.broadcastGameSnapshot(snap);
+    gameStateRef.current = 'gameover';
+    syncCursorVisibility();
+    setGameState('gameover');
+  }, [syncCursorVisibility]);
+
+  const handleReturnP2PToLobby = useCallback(() => {
+    if (p2pRoleRef.current !== 'host' || !hostSessionRef.current) return;
+    soundManager.playMenuSelect();
+    p2pHostGameRef.current = null;
+    p2pLatestSnapshotRef.current = null;
+    p2pAppliedSeqRef.current = 0;
+    p2pAppliedTickRef.current = 0;
+    setP2pHudSnapshot(null);
+    hostSessionRef.current.returnToLobby();
+    gameModeRef.current = 'single';
+    setGameMode('single');
+    gameStateRef.current = 'room';
+    syncCursorVisibility();
+    setGameState('room');
+  }, [syncCursorVisibility]);
+
+  const handleCloseOrLeaveP2PRoom = useCallback(() => {
+    soundManager.playMenuSelect();
+    const wasHost = p2pRoleRef.current === 'host';
+    teardownP2PSession(
+      wasHost ? 'Room closed.' : 'You left the multiplayer room.',
+    );
+    gameModeRef.current = 'single';
+    setGameMode('single');
+    multiplayerSelectedRef.current = 0;
+    setMultiplayerSelectedIndex(0);
+    gameStateRef.current = 'multiplayer';
+    syncCursorVisibility();
+    setGameState('multiplayer');
+  }, [syncCursorVisibility, teardownP2PSession]);
+
   const activateMultiplayerOption = useCallback(
     (id: MultiplayerOption['id']) => {
       soundManager.playMenuSelect();
       switch (id) {
-        case 'room':
+        case 'create':
+          setP2pNoticeMessage(null);
+          setP2pErrorMessage(null);
+          setP2pEntryTab('create');
+          roomFocusIndexRef.current = 0;
+          setRoomFocusIndex(0);
+          setGameState('room');
+          break;
+        case 'join':
+          setP2pNoticeMessage(null);
+          setP2pErrorMessage(null);
+          setP2pEntryTab('join');
           roomFocusIndexRef.current = 0;
           setRoomFocusIndex(0);
           setGameState('room');
           break;
         case 'back':
+          setP2pNoticeMessage(null);
           setGameState('playzone');
           break;
       }
@@ -3415,17 +3960,21 @@ export default function App() {
           ? (limitedMatchRef.current?.snake.cols ?? null)
           : gameModeRef.current === 'single'
             ? (snakeStateRef.current?.cols ?? null)
-            : gameModeRef.current === 'bots' || gameModeRef.current === 'level'
-              ? (botMatchRef.current?.cols ?? null)
-              : null;
+            : gameModeRef.current === 'p2p'
+              ? (p2pLatestSnapshotRef.current?.cols ?? P2P_ARENA_COLS)
+              : gameModeRef.current === 'bots' || gameModeRef.current === 'level'
+                ? (botMatchRef.current?.cols ?? null)
+                : null;
       const activeRows =
         gameModeRef.current === 'limited'
           ? (limitedMatchRef.current?.snake.rows ?? null)
           : gameModeRef.current === 'single'
             ? (snakeStateRef.current?.rows ?? null)
-            : gameModeRef.current === 'bots' || gameModeRef.current === 'level'
-              ? (botMatchRef.current?.rows ?? null)
-              : null;
+            : gameModeRef.current === 'p2p'
+              ? (p2pLatestSnapshotRef.current?.rows ?? P2P_ARENA_ROWS)
+              : gameModeRef.current === 'bots' || gameModeRef.current === 'level'
+                ? (botMatchRef.current?.rows ?? null)
+                : null;
 
       if (
         activeCols &&
@@ -4688,6 +5237,66 @@ export default function App() {
             setGameState('dying');
           }
         }
+      } else if (mode === 'p2p') {
+        if (state === 'playing' || state === 'paused' || state === 'gameover') {
+          stepParticlePool(particlePoolRef.current, dtSec);
+        }
+
+        if (
+          p2pRoleRef.current === 'host' &&
+          p2pHostGameRef.current &&
+          p2pHostGameRef.current.status === 'playing' &&
+          (state === 'playing' || state === 'paused')
+        ) {
+          const stepRes = advanceP2PGameState(
+            p2pHostGameRef.current,
+            dtMs,
+            Math.random,
+          );
+          p2pHostGameRef.current = stepRes.state;
+          if (stepRes.events.length > 0) {
+            playP2PRoundEvents(stepRes.events);
+          }
+
+          if (
+            stepRes.stepped ||
+            now - p2pLastBroadcastAtRef.current >= P2P_STATE_BROADCAST_MS
+          ) {
+            const snap = toP2PGameSnapshot(stepRes.state, stepRes.events);
+            p2pLatestSnapshotRef.current = snap;
+            p2pLastSnapshotAtRef.current = now;
+            p2pLastBroadcastAtRef.current = now;
+            hostSessionRef.current?.broadcastGameSnapshot(snap);
+
+            if (stepRes.state.status === 'ended') {
+              soundManager.playVictory();
+              p2pLastHudSyncAtRef.current = now;
+              setP2pHudSnapshot(snap);
+              gameStateRef.current = 'gameover';
+              syncCursorVisibility();
+              setGameState('gameover');
+            } else if (
+              stepRes.events.length > 0 ||
+              now - p2pLastHudSyncAtRef.current >= 120
+            ) {
+              p2pLastHudSyncAtRef.current = now;
+              setP2pHudSnapshot(snap);
+            }
+          }
+        }
+
+        const p2pSnap = p2pLatestSnapshotRef.current;
+        if (p2pSnap) {
+          if (p2pSnap.status === 'ended') {
+            tickProgress = 1;
+            botTickProgress = 1;
+          } else {
+            const interval = Math.max(40, p2pSnap.tickIntervalMs || 115);
+            const p = Math.min(1, Math.max(0, (now - p2pLastSnapshotAtRef.current) / interval));
+            tickProgress = p;
+            botTickProgress = p;
+          }
+        }
       } else {
         // Bot Match & Level Mode
         const match = botMatchRef.current;
@@ -5274,6 +5883,7 @@ export default function App() {
                   : currentSettings.selectedBackgroundId;
 
       const isFrozenOverlay =
+        mode !== 'p2p' &&
         (state === 'paused' ||
           state === 'gameover' ||
           state === 'levelvictory') &&
@@ -5475,6 +6085,30 @@ export default function App() {
                   activeBackgroundId,
                 );
               } else if (
+                mode === 'p2p' &&
+                p2pLatestSnapshotRef.current
+              ) {
+                const p2pSnap = p2pLatestSnapshotRef.current;
+                const localId =
+                  p2pLocalPlayerIdRef.current ?? p2pSnap.snakes[0]?.id ?? '';
+                const renderMatch = p2pSnapshotToRenderState(p2pSnap, localId);
+                drawBotMatch(
+                  ctx,
+                  renderMatch,
+                  gridRef.current,
+                  tickProgress,
+                  now / 1000,
+                  particlePoolRef.current,
+                  botTickProgress,
+                  null,
+                  deadBotFadeRef.current,
+                  currentSettings.vfx,
+                  false,
+                  false,
+                  false,
+                  activeBackgroundId,
+                );
+              } else if (
                 (mode === 'bots' || mode === 'level') &&
                 botMatchRef.current
               ) {
@@ -5541,6 +6175,7 @@ export default function App() {
     awardInMatchGameplayCoins,
     buildOpenWorldHudSnapshot,
     commitSaveData,
+    playP2PRoundEvents,
     recordPlayerFoodEatenForRun,
     showUnlockedAchievementToasts,
     stepAndCollectWorldRewardsForMode,
@@ -5609,7 +6244,8 @@ export default function App() {
       // except allow Escape to blur or back out and ArrowUp/ArrowDown/Enter/W/S on mode setup number fields to navigate cleanly.
       const isTextInput =
         (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
-        e.target instanceof HTMLTextAreaElement;
+        e.target instanceof HTMLTextAreaElement ||
+        (state === 'room' && e.target instanceof HTMLSelectElement);
 
       if (isTextInput) {
         const isNumberSetupInput =
@@ -5869,6 +6505,30 @@ export default function App() {
               openWorldMatchRef.current = next;
               soundManager.playTurn();
             }
+          } else if (gameModeRef.current === 'p2p') {
+            if (
+              p2pRoleRef.current === 'host' &&
+              p2pHostGameRef.current &&
+              p2pLocalPlayerIdRef.current
+            ) {
+              const next = enqueueP2PPlayerDirection(
+                p2pHostGameRef.current,
+                p2pLocalPlayerIdRef.current,
+                dir,
+                ++p2pLocalInputSeqRef.current,
+              );
+              if (next !== p2pHostGameRef.current) {
+                p2pHostGameRef.current = next;
+                soundManager.playTurn();
+              }
+            } else if (
+              p2pRoleRef.current === 'guest' &&
+              guestSessionRef.current
+            ) {
+              if (guestSessionRef.current.sendInput(dir)) {
+                soundManager.playTurn();
+              }
+            }
           }
         }
         return;
@@ -5877,6 +6537,12 @@ export default function App() {
       // Paused Menu Controls
       if (state === 'paused') {
         if (e.repeat) return;
+        if (gameModeRef.current === 'p2p') {
+          if (e.code === 'Escape' || e.key.toLowerCase() === 'p') {
+            resumeGame();
+          }
+          return;
+        }
         if (e.code === 'Escape' || e.key.toLowerCase() === 'p') {
           resumeGame();
           return;
@@ -5911,6 +6577,9 @@ export default function App() {
       // Game Over Controls
       if (state === 'gameover') {
         if (e.repeat) return;
+        if (gameModeRef.current === 'p2p') {
+          return;
+        }
         const k = e.key.toLowerCase();
         if (
           e.code === 'ArrowUp' ||
@@ -7733,61 +8402,12 @@ export default function App() {
         return;
       }
 
-      // Create Room Controls
+      // Multiplayer Room Form & Lobby Controls (defer native keyboard behavior to inputs/selects/buttons)
       if (state === 'room') {
         if (e.repeat) return;
-        const k = e.key.toLowerCase();
-        if (e.code === 'Escape') {
+        if (e.code === 'Escape' && p2pRoleRef.current === 'none') {
           soundManager.playMenuSelect();
           setGameState('multiplayer');
-          return;
-        }
-        if (e.code === 'ArrowUp' || k === 'w') {
-          soundManager.playMenuMove();
-          const next = (roomFocusIndexRef.current + 4) % 5;
-          roomFocusIndexRef.current = next;
-          setRoomFocusIndex(next);
-        } else if (e.code === 'ArrowDown' || k === 's') {
-          soundManager.playMenuMove();
-          const next = (roomFocusIndexRef.current + 1) % 5;
-          roomFocusIndexRef.current = next;
-          setRoomFocusIndex(next);
-        } else if (
-          e.code === 'ArrowLeft' ||
-          k === 'a' ||
-          e.code === 'ArrowRight' ||
-          k === 'd'
-        ) {
-          const idx = roomFocusIndexRef.current;
-          if (idx === 0 || idx === 1) {
-            soundManager.playMenuMove();
-            const next = idx === 0 ? 1 : 0;
-            roomFocusIndexRef.current = next;
-            setRoomFocusIndex(next);
-          } else if (idx === 2 || idx === 3) {
-            soundManager.playMenuMove();
-            const next = idx === 2 ? 3 : 2;
-            roomFocusIndexRef.current = next;
-            setRoomFocusIndex(next);
-          }
-        } else if (e.code === 'Enter') {
-          const idx = roomFocusIndexRef.current;
-          if (idx === 0) {
-            soundManager.playMenuSelect();
-            roomActionsRef.current?.copyCode();
-          } else if (idx === 1) {
-            soundManager.playMenuSelect();
-            roomActionsRef.current?.regenerateCode();
-          } else if (idx === 2) {
-            soundManager.playMenuSelect();
-            roomActionsRef.current?.focusInput();
-          } else if (idx === 3) {
-            soundManager.playMenuSelect();
-            roomActionsRef.current?.submitJoin();
-          } else {
-            soundManager.playMenuSelect();
-            setGameState('multiplayer');
-          }
         }
         return;
       }
@@ -8174,6 +8794,30 @@ export default function App() {
       if (next !== openWorldMatchRef.current) {
         openWorldMatchRef.current = next;
         soundManager.playTurn();
+      }
+    } else if (gameModeRef.current === 'p2p') {
+      if (
+        p2pRoleRef.current === 'host' &&
+        p2pHostGameRef.current &&
+        p2pLocalPlayerIdRef.current
+      ) {
+        const next = enqueueP2PPlayerDirection(
+          p2pHostGameRef.current,
+          p2pLocalPlayerIdRef.current,
+          dir,
+          ++p2pLocalInputSeqRef.current,
+        );
+        if (next !== p2pHostGameRef.current) {
+          p2pHostGameRef.current = next;
+          soundManager.playTurn();
+        }
+      } else if (
+        p2pRoleRef.current === 'guest' &&
+        guestSessionRef.current
+      ) {
+        if (guestSessionRef.current.sendInput(dir)) {
+          soundManager.playTurn();
+        }
       }
     }
     touchStartRef.current = { x: touch.clientX, y: touch.clientY };
@@ -8590,7 +9234,42 @@ export default function App() {
           soundManager.playMenuMove();
           setWalletPreviewPulseKey((p) => p + 1);
         }}
+        p2pEntryTab={p2pEntryTab}
+        p2pRole={p2pRole}
+        p2pLocalPlayerId={p2pLocalPlayerId}
+        p2pLobby={p2pLobby}
+        p2pConnectionStatus={p2pConnectionStatus}
+        p2pStatusMessage={p2pStatusMessage}
+        p2pErrorMessage={p2pErrorMessage}
+        p2pNoticeMessage={p2pNoticeMessage}
+        p2pPingMs={p2pPingMs}
+        onDismissP2PNotice={() => setP2pNoticeMessage(null)}
+        onClearP2PError={() => setP2pErrorMessage(null)}
+        onCreateP2PRoom={handleCreateP2PRoom}
+        onJoinP2PRoom={handleJoinP2PRoom}
+        onRetryP2PJoin={handleRetryP2PJoin}
+        onStartP2PGame={handleStartP2PGame}
+        onRenameP2PRoom={handleRenameP2PRoom}
+        onKickP2PPlayer={handleKickP2PPlayer}
+        onCloseP2PRoom={handleCloseOrLeaveP2PRoom}
+        onLeaveP2PRoom={handleCloseOrLeaveP2PRoom}
       />
+
+      {gameMode === 'p2p' && (
+        <MultiplayerArenaHud
+          gameState={gameState}
+          role={p2pRole}
+          localPlayerId={p2pLocalPlayerId}
+          lobby={p2pLobby}
+          snapshot={p2pHudSnapshot}
+          pingMs={p2pPingMs}
+          onResume={resumeGame}
+          onEndMatch={handleEndP2PMatch}
+          onPlayAgain={handleStartP2PGame}
+          onReturnToLobby={handleReturnP2PToLobby}
+          onLeaveOrClose={handleCloseOrLeaveP2PRoom}
+        />
+      )}
 
       {gameMode === 'limited' && (
         <LimitedTimeHud

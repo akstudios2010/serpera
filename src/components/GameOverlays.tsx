@@ -165,12 +165,16 @@ export function GameOverlays({
   achievementToast = null,
 }: GameOverlaysProps) {
   const isCustomPlayzoneMode =
-    gameMode === 'limited' || gameMode === 'openworld' || gameMode === '3d';
+    gameMode === 'limited' ||
+    gameMode === 'openworld' ||
+    gameMode === '3d' ||
+    gameMode === 'p2p';
   const showHud =
     !isCustomPlayzoneMode &&
     (gameState === 'playing' || gameState === 'paused' || gameState === 'dying');
-  const showPauseOverlay = gameState === 'paused' && gameMode !== '3d';
+  const showPauseOverlay = gameState === 'paused' && gameMode !== '3d' && gameMode !== 'p2p';
   const suppressStandardGameOver =
+    gameMode === 'p2p' ||
     (gameMode === 'limited' &&
       (runSummary?.outcome === 'won' || Boolean(runSummary?.timeoutLost))) ||
     (gameMode === 'openworld' && runSummary?.outcome === 'won');

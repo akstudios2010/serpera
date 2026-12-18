@@ -24,7 +24,7 @@ export type GameState =
 
 export type CustomizationCategory = 'skins' | 'backgrounds' | 'music' | 'effects';
 
-export type GameMode = 'single' | 'bots' | 'level' | 'limited' | 'openworld' | '3d';
+export type GameMode = 'single' | 'bots' | 'level' | 'limited' | 'openworld' | '3d' | 'p2p';
 
 export interface LimitedTimeConfig {
   skinId: string;

@@ -1,0 +1,816 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addPlayerToHostRoom,
+  advanceP2PGameState,
+  createHostRoomState,
+  createInitialP2PGameState,
+  deduplicatePlayerName,
+  disconnectP2PPlayer,
+  endP2PGameState,
+  enqueueP2PPlayerDirection,
+  P2P_ARENA_COLS,
+  P2P_ARENA_ROWS,
+  p2pSnapshotToRenderState,
+  toLobbySnapshot,
+  toP2PGameSnapshot,
+  validateHostJoinRequest,
+} from './p2pEngine';
+import {
+  P2PGuestSession,
+  P2PHostSession,
+  type PeerConstructor,
+  type PeerLikeDataConnection,
+  type PeerLikeInstance,
+} from './p2pNetwork';
+import {
+  createPeerJSConfig,
+  DEFAULT_STUN_ICE_SERVERS,
+  generateP2PRoomCode,
+  isP2PClientToHostMessage,
+  isP2PHostToClientMessage,
+  isValidRoomCode,
+  MAX_P2P_PLAYERS,
+  normalizeRoomCode,
+  P2P_RESPAWN_DELAY_MS,
+  P2P_SIM_TICK_MS,
+  parseTurnServersEnv,
+  roomCodeToPeerId,
+  shouldApplyP2PStateUpdate,
+} from './p2pProtocol';
+
+// ---------- Protocol Tests ----------
+
+test('p2pProtocol normalizes, validates, generates, and maps room codes deterministically', () => {
+  assert.equal(normalizeRoomCode(' ab-3x9q!! '), 'AB3X9Q');
+  assert.equal(normalizeRoomCode('abcdef123'), 'ABCDEF');
+  assert.equal(isValidRoomCode('AB3X9Q'), true);
+  assert.equal(isValidRoomCode('ab3x9q'), false);
+  assert.equal(isValidRoomCode('AB3X9'), false);
+
+  const generated = generateP2PRoomCode();
+  assert.equal(generated.length, 6);
+  assert.equal(isValidRoomCode(generated), true);
+
+  assert.equal(roomCodeToPeerId('ab3x9q'), 'serpera-snake-room-AB3X9Q');
+  assert.throws(() => roomCodeToPeerId('123'));
+});
+
+test('p2pProtocol PeerJS config includes public STUN servers and optional TURN servers', () => {
+  const defaultCfg = createPeerJSConfig();
+  assert.equal(defaultCfg.iceServers.length, DEFAULT_STUN_ICE_SERVERS.length);
+  assert.equal(defaultCfg.iceServers[0]?.urls, 'stun:stun.l.google.com:19302');
+  assert.equal(defaultCfg.turnServers, undefined);
+
+  const withTurn = createPeerJSConfig([
+    { urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' },
+  ]);
+  assert.equal(withTurn.iceServers.length, DEFAULT_STUN_ICE_SERVERS.length + 1);
+  assert.equal(withTurn.turnServers?.length, 1);
+});
+
+test('p2pProtocol enforces monotonic seq and tick ordering for incoming snapshots', () => {
+  assert.equal(shouldApplyP2PStateUpdate(10, 10, 11, 11), true);
+  assert.equal(shouldApplyP2PStateUpdate(10, 10, 5, 11), true); // higher seq wins
+  assert.equal(shouldApplyP2PStateUpdate(10, 10, 12, 9), false); // lower seq rejected
+  assert.equal(shouldApplyP2PStateUpdate(10, 10, 11, 10), true); // equal seq, higher tick
+  assert.equal(shouldApplyP2PStateUpdate(10, 10, 10, 10), false); // duplicate rejected
+});
+
+test('p2pProtocol wire message guards validate shapes safely', () => {
+  assert.equal(
+    isP2PClientToHostMessage({
+      type: 'player_input',
+      clientId: 'p1',
+      seq: 2,
+      direction: 'UP',
+    }),
+    true,
+  );
+  assert.equal(
+    isP2PClientToHostMessage({
+      type: 'player_input',
+      clientId: 'p1',
+      seq: 2,
+      direction: 'DIAG',
+    }),
+    false,
+  );
+  assert.equal(
+    isP2PHostToClientMessage({ type: 'room_closed', reason: 'Bye' }),
+    true,
+  );
+  assert.equal(isP2PHostToClientMessage({ type: 'unknown' }), false);
+});
+
+// ---------- Authoritative Room & Game Engine Tests ----------
+
+test('p2pEngine validates room password, capacity up to 10 players, duplicates, and deduplicates names', () => {
+  let room = createHostRoomState({
+    roomCode: 'AB3X9Q',
+    roomName: '  Neon Arena  ',
+    password: 'secret',
+    maxPlayers: 20, // clamps to MAX_P2P_PLAYERS (10)
+    roundSeconds: 90,
+    hostId: 'host-1',
+    hostName: 'Host',
+    hostSkinId: 'acid-arcade',
+  });
+  assert.equal(room.maxPlayers, MAX_P2P_PLAYERS);
+  assert.equal(room.roomName, 'Neon Arena');
+
+  // Wrong password rejected
+  const wrongPw = validateHostJoinRequest(room, {
+    clientId: 'g-1',
+    username: 'Guest',
+    roomCode: 'AB3X9Q',
+    password: 'bad',
+  });
+  assert.equal(wrongPw.ok, false);
+  assert.equal(wrongPw.reason, 'wrong_password');
+
+  // Duplicate name deduplicated
+  assert.equal(deduplicatePlayerName('Host', room.players), 'Host #2');
+
+  // Fill up to 10 players (1 host + 9 guests)
+  for (let i = 1; i <= 9; i++) {
+    const res = validateHostJoinRequest(room, {
+      clientId: `g-${i}`,
+      username: 'Player',
+      roomCode: 'AB3X9Q',
+      password: 'secret',
+    });
+    assert.equal(res.ok, true);
+    room = addPlayerToHostRoom(room, {
+      clientId: `g-${i}`,
+      username: res.assignedName ?? 'Player',
+      skinId: 'acid-arcade',
+    });
+  }
+  assert.equal(room.players.length, 10);
+
+  // 11th player rejected with room_full
+  const fullRes = validateHostJoinRequest(room, {
+    clientId: 'g-10',
+    username: 'Extra',
+    roomCode: 'AB3X9Q',
+    password: 'secret',
+  });
+  assert.equal(fullRes.ok, false);
+  assert.equal(fullRes.reason, 'room_full');
+
+  // Duplicate client ID rejected (or capacity checked first; test explicit 3-slot room)
+  const smallRoom = createHostRoomState({
+    roomCode: 'CD4Y8Z',
+    roomName: 'Small Room',
+    maxPlayers: 3,
+    hostId: 'host-1',
+    hostName: 'Host',
+    hostSkinId: 'acid-arcade',
+  });
+  const dup = validateHostJoinRequest(smallRoom, {
+    clientId: 'host-1',
+    username: 'Host',
+    roomCode: 'CD4Y8Z',
+    password: '',
+  });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.reason, 'duplicate_player');
+  assert.equal(toLobbySnapshot(smallRoom).room.maxPlayers, 3);
+});
+
+test('p2pEngine rejects 180-degree reversal & stale inputSeq, advances ticks, and eats food', () => {
+  let game = createInitialP2PGameState(
+    [
+      {
+        id: 'p1',
+        name: 'Host',
+        skinId: 'acid-arcade',
+        isHost: true,
+        connected: true,
+        joinedAt: 1,
+        pingMs: 0,
+      },
+      {
+        id: 'p2',
+        name: 'Guest',
+        skinId: 'acid-arcade',
+        isHost: false,
+        connected: true,
+        joinedAt: 2,
+        pingMs: 12,
+      },
+    ],
+    {
+      cols: P2P_ARENA_COLS,
+      rows: P2P_ARENA_ROWS,
+      roundSeconds: 60,
+    },
+  );
+
+  const p1InitialDir = game.snakes[0].direction;
+  const opposite =
+    p1InitialDir === 'RIGHT'
+      ? 'LEFT'
+      : p1InitialDir === 'LEFT'
+        ? 'RIGHT'
+        : p1InitialDir === 'UP'
+          ? 'DOWN'
+          : 'UP';
+
+  // Reject 180-degree reversal
+  const afterReverse = enqueueP2PPlayerDirection(game, 'p1', opposite, 1);
+  assert.equal(afterReverse.snakes[0].directionQueue.length, 0);
+
+  // Accept valid perpendicular turn
+  const perp = p1InitialDir === 'UP' || p1InitialDir === 'DOWN' ? 'RIGHT' : 'UP';
+  game = enqueueP2PPlayerDirection(game, 'p1', perp, 5);
+  assert.equal(game.snakes[0].directionQueue[0], perp);
+
+  // Reject stale sequence <= 5
+  const afterStale = enqueueP2PPlayerDirection(game, 'p1', 'DOWN', 3);
+  assert.equal(afterStale.snakes[0].directionQueue.length, 1);
+
+  // Place food right ahead of p1 after turn to verify eating + score + growth
+  const head = game.snakes[0].segments[0];
+  const dx = perp === 'RIGHT' ? 1 : 0;
+  const dy = perp === 'UP' ? -1 : 0;
+  game = {
+    ...game,
+    foods: [
+      {
+        id: 999,
+        x: (head.x + dx + game.cols) % game.cols,
+        y: (head.y + dy + game.rows) % game.rows,
+        foodKind: 'apple',
+        color: '#ef4444',
+        highlightColor: '#fecaca',
+      },
+    ],
+  };
+
+  const stepped = advanceP2PGameState(game, P2P_SIM_TICK_MS + 1, () => 0.5);
+  assert.equal(stepped.stepped, true);
+  assert.equal(stepped.state.tick, 1);
+  assert.equal(stepped.state.snakes[0].score, 1);
+  assert.equal(stepped.state.snakes[0].segments.length, 5);
+  assert.ok(stepped.events.some((e) => e.type === 'eat' && e.playerId === 'p1'));
+});
+
+test('p2pEngine resolves head-on/body collisions, respawns dead snakes, and declares winner or tie on round end', () => {
+  let game = createInitialP2PGameState(
+    [
+      {
+        id: 'p1',
+        name: 'Alice',
+        skinId: 'acid-arcade',
+        isHost: true,
+        connected: true,
+        joinedAt: 1,
+        pingMs: 0,
+      },
+      {
+        id: 'p2',
+        name: 'Bob',
+        skinId: 'acid-arcade',
+        isHost: false,
+        connected: true,
+        joinedAt: 2,
+        pingMs: 15,
+      },
+    ],
+    {
+      cols: 20,
+      rows: 16,
+      roundSeconds: 60,
+    },
+  );
+
+  // Remove spawn shields and position p2 heading directly into p1 body
+  game = {
+    ...game,
+    snakes: [
+      {
+        ...game.snakes[0],
+        shieldRemainingMs: 0,
+        segments: [
+          { x: 10, y: 8 },
+          { x: 9, y: 8 },
+          { x: 8, y: 8 },
+          { x: 7, y: 8 },
+        ],
+        prevSegments: [
+          { x: 9, y: 8 },
+          { x: 8, y: 8 },
+          { x: 7, y: 8 },
+          { x: 6, y: 8 },
+        ],
+        direction: 'RIGHT',
+        directionQueue: [],
+      },
+      {
+        ...game.snakes[1],
+        shieldRemainingMs: 0,
+        segments: [
+          { x: 9, y: 9 },
+          { x: 9, y: 10 },
+          { x: 9, y: 11 },
+          { x: 9, y: 12 },
+        ],
+        prevSegments: [
+          { x: 9, y: 10 },
+          { x: 9, y: 11 },
+          { x: 9, y: 12 },
+          { x: 9, y: 13 },
+        ],
+        direction: 'UP',
+        directionQueue: [],
+      },
+    ],
+  };
+
+  // p2 moves UP into (9, 8), which is p1's body segment!
+  const hitRes = advanceP2PGameState(game, P2P_SIM_TICK_MS + 1, () => 0.4);
+  const p2AfterHit = hitRes.state.snakes.find((s) => s.id === 'p2')!;
+  const p1AfterHit = hitRes.state.snakes.find((s) => s.id === 'p1')!;
+  assert.equal(p2AfterHit.alive, false);
+  assert.equal(p2AfterHit.deaths, 1);
+  assert.equal(p1AfterHit.kills, 1);
+
+  // Advance until respawn delay expires
+  let respawnState = hitRes.state;
+  const stepsNeeded = Math.ceil((P2P_RESPAWN_DELAY_MS + 200) / 100);
+  for (let i = 0; i < stepsNeeded; i++) {
+    respawnState = advanceP2PGameState(respawnState, 100, () => 0.4).state;
+  }
+  const p2Respawned = respawnState.snakes.find((s) => s.id === 'p2')!;
+  assert.equal(p2Respawned.alive, true);
+
+  // Verify round timer expiration declares clear winner
+  const endRes = advanceP2PGameState(
+    { ...respawnState, remainingMs: 50 },
+    100,
+    () => 0.5,
+  );
+  assert.equal(endRes.state.status, 'ended');
+  assert.equal(endRes.state.isTie, false);
+  assert.equal(endRes.state.winnerId, 'p1');
+
+  // Verify disconnect helper & snapshot render adapter
+  const afterDc = disconnectP2PPlayer(hitRes.state, 'p2');
+  assert.equal(afterDc.snakes.find((s) => s.id === 'p2')?.connected, false);
+  const snap = toP2PGameSnapshot(afterDc, []);
+  const renderMatch = p2pSnapshotToRenderState(snap, 'p2');
+  assert.equal(renderMatch.snakes[0].id, 'p2'); // local player ordered first
+  assert.equal(renderMatch.snakes[0].isBot, false);
+  assert.equal(renderMatch.snakes[1].isBot, true);
+});
+
+// ---------- PeerJS Network Handshake & Room Lifecycle Tests ----------
+
+type Listener = (...args: any[]) => void;
+
+class MockDataConnection implements PeerLikeDataConnection {
+  readonly peer: string;
+  open = false;
+  peerConnection = null;
+  private listeners = new Map<string, Listener[]>();
+  partner: MockDataConnection | null = null;
+
+  constructor(remotePeerId: string) {
+    this.peer = remotePeerId;
+  }
+
+  on(event: string, listener: Listener) {
+    const arr = this.listeners.get(event) ?? [];
+    arr.push(listener);
+    this.listeners.set(event, arr);
+    return this;
+  }
+
+  emit(event: string, ...args: any[]) {
+    for (const fn of this.listeners.get(event) ?? []) {
+      fn(...args);
+    }
+  }
+
+  send(data: unknown) {
+    if (!this.open || !this.partner || !this.partner.open) return;
+    const cloned = JSON.parse(JSON.stringify(data));
+    const partner = this.partner;
+    queueMicrotask(() => {
+      if (partner.open) {
+        partner.emit('data', cloned);
+      }
+    });
+  }
+
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.emit('close');
+    const partner = this.partner;
+    if (partner && partner.open) {
+      partner.open = false;
+      queueMicrotask(() => partner.emit('close'));
+    }
+  }
+}
+
+class MockPeer implements PeerLikeInstance {
+  readonly id: string;
+  destroyed = false;
+  disconnected = false;
+  private listeners = new Map<string, Listener[]>();
+  private hub: MockPeerHub;
+
+  constructor(id: string | undefined, hub: MockPeerHub) {
+    this.id = id ?? `auto-${hub.nextAutoId()}`;
+    this.hub = hub;
+    queueMicrotask(() => {
+      if (this.destroyed) return;
+      if (this.hub.peers.has(this.id)) {
+        const err = Object.assign(new Error('ID taken'), { type: 'unavailable-id' });
+        this.emit('error', err);
+        return;
+      }
+      this.hub.peers.set(this.id, this);
+      this.emit('open', this.id);
+    });
+  }
+
+  on(event: string, listener: Listener) {
+    const arr = this.listeners.get(event) ?? [];
+    arr.push(listener);
+    this.listeners.set(event, arr);
+    return this;
+  }
+
+  emit(event: string, ...args: any[]) {
+    for (const fn of this.listeners.get(event) ?? []) {
+      fn(...args);
+    }
+  }
+
+  connect(remotePeerId: string): PeerLikeDataConnection {
+    const guestSide = new MockDataConnection(remotePeerId);
+    queueMicrotask(() => {
+      if (this.destroyed) return;
+      const target = this.hub.peers.get(remotePeerId);
+      if (!target || target.destroyed) {
+        const err = Object.assign(new Error('Peer unavailable'), {
+          type: 'peer-unavailable',
+        });
+        this.emit('error', err);
+        return;
+      }
+      const hostSide = new MockDataConnection(this.id);
+      guestSide.partner = hostSide;
+      hostSide.partner = guestSide;
+      target.emit('connection', hostSide);
+      queueMicrotask(() => {
+        hostSide.open = true;
+        guestSide.open = true;
+        hostSide.emit('open');
+        guestSide.emit('open');
+      });
+    });
+    return guestSide;
+  }
+
+  reconnect() {
+    this.disconnected = false;
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.disconnected = true;
+    if (this.hub.peers.get(this.id) === this) {
+      this.hub.peers.delete(this.id);
+    }
+  }
+}
+
+class MockPeerHub {
+  peers = new Map<string, MockPeer>();
+  private seq = 0;
+
+  nextAutoId() {
+    this.seq += 1;
+    return this.seq;
+  }
+
+  createFactory(): PeerConstructor {
+    return (id?: string) => new MockPeer(id, this);
+  }
+}
+
+function flushMicrotasks(ms = 35): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+test('p2pNetwork performs full PeerJS DataChannel handshake, password check, room cap, rename, kick, input, and close', async () => {
+  const hub = new MockPeerHub();
+  const peerFactory = hub.createFactory();
+
+  let hostLobby = null as ReturnType<P2PHostSession['getRoomSnapshot']> | null;
+  const receivedInputs: Array<{ playerId: string; dir: string; seq: number }> = [];
+  const host = new P2PHostSession({
+    roomName: 'Arena Alpha',
+    username: 'HostOne',
+    skinId: 'acid-arcade',
+    password: 'pass',
+    maxPlayers: 2,
+    roundSeconds: 90,
+    initialRoomCode: 'TEST99',
+    peerFactory,
+    callbacks: {
+      onLobbyChange: (lobby) => {
+        hostLobby = lobby;
+      },
+      onPlayerInput: (playerId, dir, seq) => {
+        receivedInputs.push({ playerId, dir, seq });
+      },
+    },
+  });
+  host.start();
+  await flushMicrotasks();
+
+  assert.equal(host.getRoomCode(), 'TEST99');
+  assert.equal(host.getRoomSnapshot().players.length, 1);
+
+  // 1. Offline room -> peer-unavailable -> Host Unavailable
+  let offlineError = '';
+  const offlineGuest = new P2PGuestSession({
+    roomCode: 'NOPE99',
+    username: 'Lost',
+    skinId: 'acid-arcade',
+    peerFactory,
+    callbacks: {
+      onJoinError: (_reason, msg) => {
+        offlineError = msg;
+      },
+    },
+  });
+  offlineGuest.connect();
+  await flushMicrotasks();
+  assert.match(offlineError, /Host Unavailable/i);
+  offlineGuest.leaveRoom();
+
+  // 2. Wrong password rejected BEFORE join success
+  let wrongPwError = '';
+  let wrongPwJoined = false;
+  const badPwGuest = new P2PGuestSession({
+    roomCode: 'TEST99',
+    username: 'Intruder',
+    skinId: 'acid-arcade',
+    password: 'wrong',
+    peerFactory,
+    callbacks: {
+      onJoinSuccess: () => {
+        wrongPwJoined = true;
+      },
+      onJoinError: (_reason, msg) => {
+        wrongPwError = msg;
+      },
+    },
+  });
+  badPwGuest.connect();
+  await flushMicrotasks();
+  assert.equal(wrongPwJoined, false);
+  assert.match(wrongPwError, /Wrong password/i);
+  badPwGuest.leaveRoom();
+
+  // 3. Valid guest completes WebRTC handshake
+  let guest1Id = '';
+  let guest1Lobby = null as ReturnType<P2PHostSession['getRoomSnapshot']> | null;
+  let guest1DisconnectMsg = '';
+  const guest1 = new P2PGuestSession({
+    roomCode: 'TEST99',
+    username: 'GuestOne',
+    skinId: 'acid-arcade',
+    password: 'pass',
+    peerFactory,
+    callbacks: {
+      onJoinSuccess: (pid, lobby) => {
+        guest1Id = pid;
+        guest1Lobby = lobby;
+      },
+      onLobbyChange: (lobby) => {
+        guest1Lobby = lobby;
+      },
+      onHostDisconnected: (reason) => {
+        guest1DisconnectMsg = reason;
+      },
+    },
+  });
+  guest1.connect();
+  await flushMicrotasks();
+
+  assert.ok(guest1Id.length > 0);
+  assert.equal(hostLobby?.players.length, 2);
+  assert.equal(guest1Lobby?.players.length, 2);
+
+  // 4. Third player rejected because maxPlayers = 2
+  let fullError = '';
+  const guest2 = new P2PGuestSession({
+    roomCode: 'TEST99',
+    username: 'GuestTwo',
+    skinId: 'acid-arcade',
+    password: 'pass',
+    peerFactory,
+    callbacks: {
+      onJoinError: (_reason, msg) => {
+        fullError = msg;
+      },
+    },
+  });
+  guest2.connect();
+  await flushMicrotasks();
+  assert.match(fullError, /Room is full/i);
+  guest2.leaveRoom();
+
+  // 5. Rename room replicates to guest
+  host.renameRoom('Arena Prime');
+  await flushMicrotasks();
+  assert.equal(guest1Lobby?.room.roomName, 'Arena Prime');
+
+  // 6. Guest input travels over DataChannel to Host
+  guest1.sendInput('UP');
+  await flushMicrotasks();
+  assert.equal(receivedInputs.length, 1);
+  assert.equal(receivedInputs[0].playerId, guest1Id);
+  assert.equal(receivedInputs[0].dir, 'UP');
+
+  // 7. Host closes room -> guest receives Host Disconnected notification
+  host.closeRoom('Host ended the session.');
+  await flushMicrotasks(100);
+  assert.match(guest1DisconnectMsg, /Host ended the session/i);
+  guest1.leaveRoom();
+});
+
+test('p2pNetwork host automatically rolls a new room code when PeerJS reports unavailable-id', async () => {
+  const hub = new MockPeerHub();
+  const peerFactory = hub.createFactory();
+
+  const hostA = new P2PHostSession({
+    roomName: 'First',
+    username: 'Alice',
+    skinId: 'acid-arcade',
+    maxPlayers: 4,
+    initialRoomCode: 'COLL12',
+    peerFactory,
+    callbacks: {},
+  });
+  hostA.start();
+  await flushMicrotasks();
+
+  const hostB = new P2PHostSession({
+    roomName: 'Second',
+    username: 'Bob',
+    skinId: 'acid-arcade',
+    maxPlayers: 4,
+    initialRoomCode: 'COLL12', // collides with hostA!
+    peerFactory,
+    callbacks: {},
+  });
+  hostB.start();
+  await flushMicrotasks(60);
+
+  assert.equal(hostA.getRoomCode(), 'COLL12');
+  assert.notEqual(hostB.getRoomCode(), 'COLL12');
+  assert.equal(isValidRoomCode(hostB.getRoomCode()), true);
+
+  hostA.closeRoom();
+  hostB.closeRoom();
+  await flushMicrotasks(80);
+});
+
+test('p2pProtocol parseTurnServersEnv safely parses optional TURN ICE JSON', () => {
+  assert.deepEqual(parseTurnServersEnv(''), []);
+  assert.deepEqual(parseTurnServersEnv('not-json'), []);
+  assert.deepEqual(
+    parseTurnServersEnv(
+      JSON.stringify([
+        { urls: 'turn:relay.example.com:3478', username: 'u', credential: 'p' },
+        { invalid: true },
+      ]),
+    ),
+    [{ urls: 'turn:relay.example.com:3478', username: 'u', credential: 'p' }],
+  );
+});
+
+test('p2pEngine supports monotonic initialSeq across Play Again rounds and host kick removes guest', async () => {
+  const round1 = createInitialP2PGameState(
+    [
+      {
+        id: 'h1',
+        name: 'Host',
+        skinId: 'acid-arcade',
+        isHost: true,
+        connected: true,
+        joinedAt: 1,
+        pingMs: 0,
+      },
+    ],
+    { roundSeconds: 60 },
+  );
+  const afterTicks = advanceP2PGameState(round1, P2P_SIM_TICK_MS * 2, () => 0.5).state;
+  const round2 = createInitialP2PGameState(
+    [
+      {
+        id: 'h1',
+        name: 'Host',
+        skinId: 'acid-arcade',
+        isHost: true,
+        connected: true,
+        joinedAt: 1,
+        pingMs: 0,
+      },
+    ],
+    { roundSeconds: 60, initialSeq: afterTicks.seq + 1 },
+  );
+  assert.equal(round2.tick, 0);
+  assert.equal(
+    shouldApplyP2PStateUpdate(afterTicks.tick, afterTicks.seq, round2.tick, round2.seq),
+    true,
+  );
+
+  // Also test host kick notification over DataChannel
+  const hub = new MockPeerHub();
+  const peerFactory = hub.createFactory();
+  const host = new P2PHostSession({
+    roomName: 'Kick Test',
+    username: 'Host',
+    skinId: 'acid-arcade',
+    maxPlayers: 4,
+    initialRoomCode: 'KICK99',
+    peerFactory,
+    callbacks: {},
+  });
+  host.start();
+  await flushMicrotasks();
+
+  let kickedReason = '';
+  let assignedId = '';
+  const guest = new P2PGuestSession({
+    roomCode: 'KICK99',
+    username: 'Rowdy',
+    skinId: 'acid-arcade',
+    peerFactory,
+    callbacks: {
+      onJoinSuccess: (pid) => {
+        assignedId = pid;
+      },
+      onKicked: (reason) => {
+        kickedReason = reason;
+      },
+    },
+  });
+  guest.connect();
+  await flushMicrotasks();
+  assert.ok(assignedId.length > 0);
+
+  host.kickPlayer(assignedId);
+  await flushMicrotasks(90);
+  assert.match(kickedReason, /removed from the room/i);
+  assert.equal(host.getRoomSnapshot().players.length, 1);
+
+  guest.leaveRoom();
+  host.closeRoom();
+  await flushMicrotasks(80);
+});
+
+test('p2pEngine supports Unlimited match length (roundSeconds = 0) without timer auto-ending until host ends match', () => {
+  const room = createHostRoomState({
+    roomCode: 'INF123',
+    roomName: 'Endless Arena',
+    maxPlayers: 4,
+    roundSeconds: 0,
+    hostId: 'h1',
+    hostName: 'Host',
+    hostSkinId: 'acid-arcade',
+  });
+  assert.equal(room.roundSeconds, 0);
+
+  let game = createInitialP2PGameState(room.players, { roundSeconds: room.roundSeconds });
+  assert.equal(game.isUnlimited, true);
+  assert.equal(game.remainingMs, 0);
+  assert.equal(game.elapsedMs, 0);
+
+  for (let i = 0; i < 15; i++) {
+    game = advanceP2PGameState(game, P2P_SIM_TICK_MS, () => 0.5).state;
+  }
+  assert.equal(game.status, 'playing');
+  assert.ok(game.elapsedMs >= P2P_SIM_TICK_MS * 15);
+
+  const snapWhilePlaying = toP2PGameSnapshot(game, []);
+  assert.equal(snapWhilePlaying.isUnlimited, true);
+  assert.equal(snapWhilePlaying.elapsedMs, Math.round(game.elapsedMs));
+
+  const ended = endP2PGameState(game);
+  assert.equal(ended.status, 'ended');
+  assert.equal(ended.winnerId, 'h1');
+});
+
+

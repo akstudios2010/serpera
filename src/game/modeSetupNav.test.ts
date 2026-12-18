@@ -34,7 +34,7 @@ test('Levels button is removed from Main Menu, Playzone, and Multiplayer menus',
   );
   assert.deepEqual(
     MULTIPLAYER_OPTIONS.map((opt) => opt.id),
-    ['room', 'back'],
+    ['create', 'join', 'back'],
   );
 });
 

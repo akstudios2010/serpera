@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Check,
-  Copy,
   Crown,
   Gamepad2,
   Gift,
@@ -9,7 +7,6 @@ import {
   Maximize2,
   Minimize2,
   Music,
-  RefreshCw,
   Shield,
   ShoppingBag,
   Sparkles,
@@ -18,6 +15,13 @@ import {
   VolumeX,
   Wallet,
 } from 'lucide-react';
+import type { P2PConnectionStatus } from '../game/p2pNetwork';
+import type { P2PLobbySnapshot } from '../game/p2pProtocol';
+import {
+  MultiplayerHubScreen,
+  MultiplayerRoomScreen,
+  type MultiplayerEntryTab,
+} from './MultiplayerRoomScreen';
 import { getBackgroundById } from '../game/backgrounds';
 import type { CustomizationScreenMode } from '../game/customizationNav';
 import {
@@ -103,12 +107,13 @@ export const MAIN_MENU_OPTIONS: MenuOption[] = [
 ];
 
 export interface MultiplayerOption {
-  id: 'room' | 'back';
+  id: 'create' | 'join' | 'back';
   label: string;
 }
 
 export const MULTIPLAYER_OPTIONS: MultiplayerOption[] = [
-  { id: 'room', label: 'Create Room' },
+  { id: 'create', label: 'Create Room' },
+  { id: 'join', label: 'Join Room' },
   { id: 'back', label: 'Back' },
 ];
 
@@ -276,15 +281,35 @@ interface MenuScreensProps {
   onWalletMusicFocusChange: (row: number, col?: 0 | 1) => void;
   onWalletMoneySectionChange: (sectionIdx: number) => void;
   onWalletSpotlightPreview: () => void;
-}
-
-function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
+  p2pEntryTab: MultiplayerEntryTab;
+  p2pRole: 'none' | 'host' | 'guest';
+  p2pLocalPlayerId: string | null;
+  p2pLobby: P2PLobbySnapshot | null;
+  p2pConnectionStatus: P2PConnectionStatus;
+  p2pStatusMessage: string | null;
+  p2pErrorMessage: string | null;
+  p2pNoticeMessage: string | null;
+  p2pPingMs: number | null;
+  onDismissP2PNotice: () => void;
+  onClearP2PError: () => void;
+  onCreateP2PRoom: (params: {
+    username: string;
+    roomName: string;
+    password: string;
+    maxPlayers: number;
+    roundSeconds: number;
+  }) => void;
+  onJoinP2PRoom: (params: {
+    username: string;
+    roomCode: string;
+    password: string;
+  }) => void;
+  onRetryP2PJoin: () => void;
+  onStartP2PGame: () => void;
+  onRenameP2PRoom: (nextName: string) => void;
+  onKickP2PPlayer: (playerId: string) => void;
+  onCloseP2PRoom: () => void;
+  onLeaveP2PRoom: () => void;
 }
 
 export function MenuScreens({
@@ -444,26 +469,28 @@ export function MenuScreens({
   onWalletMusicFocusChange,
   onWalletMoneySectionChange,
   onWalletSpotlightPreview,
+  p2pEntryTab,
+  p2pRole,
+  p2pLocalPlayerId,
+  p2pLobby,
+  p2pConnectionStatus,
+  p2pStatusMessage,
+  p2pErrorMessage,
+  p2pNoticeMessage,
+  p2pPingMs,
+  onDismissP2PNotice,
+  onClearP2PError,
+  onCreateP2PRoom,
+  onJoinP2PRoom,
+  onRetryP2PJoin,
+  onStartP2PGame,
+  onRenameP2PRoom,
+  onKickP2PPlayer,
+  onCloseP2PRoom,
+  onLeaveP2PRoom,
 }: MenuScreensProps) {
-  const [roomCode, setRoomCode] = useState<string>(() => generateRoomCode());
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [joinCode, setJoinCode] = useState('');
-  const [roomStatusMessage, setRoomStatusMessage] = useState<string | null>(
-    null,
-  );
-  const joinInputRef = useRef<HTMLInputElement | null>(null);
   const settingsScrollRef = useRef<HTMLDivElement | null>(null);
   const botSetupScrollRef = useRef<HTMLDivElement | null>(null);
-  const copiedTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (gameState !== 'settings') return;
@@ -921,313 +948,43 @@ export function MenuScreens({
 
   if (gameState === 'multiplayer') {
     return (
-      <main className="fixed inset-0 z-10 flex items-center justify-center px-5 py-6 pointer-events-none">
-        <div
-          className="pointer-events-auto w-full max-w-sm rounded-2xl bg-black/85 px-7 py-8 border border-white/12"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="multiplayer-heading"
-        >
-          <img
-            src="/assets/aistudio/image_ffaae28a.png"
-            alt="SERPERA"
-            draggable={false}
-            className="mx-auto mb-3 h-14 w-14 aspect-square object-contain rounded-lg select-none"
-          />
-          <h2
-            id="multiplayer-heading"
-            className="text-center text-2xl font-bold tracking-[0.18em] uppercase text-white pl-[0.18em]"
-          >
-            Multiplayer
-          </h2>
-          <p className="mt-2 text-center text-xs text-neutral-400">
-            Compete offline against AI snakes or prepare an online room
-          </p>
-
-          <nav
-            aria-label="Multiplayer Menu"
-            className="mt-6 flex w-full flex-col gap-2.5"
-          >
-            {MULTIPLAYER_OPTIONS.map((option, idx) => {
-              const selected = multiplayerSelectedIndex === idx;
-              const isPrimary = option.id === 'room';
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  data-testid={`multiplayer-btn-${option.id}`}
-                  aria-current={selected ? 'true' : undefined}
-                  onMouseEnter={() => {
-                    if (!isFullscreen && multiplayerSelectedIndex !== idx) {
-                      onHoverSound();
-                      onMultiplayerSelectIndex(idx);
-                    }
-                  }}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onActivateMultiplayerOption(option.id);
-                  }}
-                  className={`flex h-12 w-full items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold uppercase tracking-[0.12em] transition-all duration-150 cursor-pointer whitespace-nowrap ${
-                    isPrimary
-                      ? selected
-                        ? 'bg-blue-500 text-white border border-blue-400'
-                        : 'bg-blue-600/90 text-white border border-blue-500/60 hover:bg-blue-500'
-                      : selected
-                        ? 'bg-white/12 text-white border border-white/30'
-                        : 'bg-white/[0.04] text-neutral-300 border border-white/10 hover:bg-white/[0.09] hover:text-white'
-                  }`}
-                >
-                  <span>{option.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <p className="mt-5 text-center font-mono text-[11px] tracking-[0.08em] text-neutral-500">
-            Esc Back to Playzone
-          </p>
-        </div>
-      </main>
+      <MultiplayerHubScreen
+        selectedIndex={multiplayerSelectedIndex}
+        isFullscreen={isFullscreen}
+        noticeMessage={p2pNoticeMessage}
+        onSelectIndex={onMultiplayerSelectIndex}
+        onChooseCreate={() => onActivateMultiplayerOption('create')}
+        onChooseJoin={() => onActivateMultiplayerOption('join')}
+        onBack={() => onActivateMultiplayerOption('back')}
+        onHoverSound={onHoverSound}
+        onDismissNotice={onDismissP2PNotice}
+      />
     );
   }
 
   if (gameState === 'room') {
-    const handleCopy = async () => {
-      try {
-        await navigator.clipboard.writeText(roomCode);
-        setCopiedCode(true);
-        if (copiedTimerRef.current !== null) {
-          window.clearTimeout(copiedTimerRef.current);
-        }
-        copiedTimerRef.current = window.setTimeout(() => {
-          copiedTimerRef.current = null;
-          setCopiedCode(false);
-        }, 1600);
-      } catch {
-        setCopiedCode(false);
-      }
-    };
-
-    const handleRegenerate = () => {
-      setRoomCode(generateRoomCode());
-      setRoomStatusMessage(
-        'Online room hosting is coming soon. No live multiplayer server is connected.',
-      );
-    };
-
-    const submitJoinCode = () => {
-      const cleaned = joinCode.trim().toUpperCase();
-      if (cleaned.length < 4) {
-        setRoomStatusMessage('Enter a valid room code to join.');
-        return;
-      }
-      setRoomStatusMessage(
-        `Unable to reach room "${cleaned}" — online multiplayer server is not connected yet. Try Play with Bot for offline play.`,
-      );
-    };
-
-    const handleJoinSubmit = (e: React.FormEvent) => {
-      e.preventDefault();
-      submitJoinCode();
-    };
-
-    if (roomActionsRef) {
-      roomActionsRef.current = {
-        copyCode: () => {
-          void handleCopy();
-        },
-        regenerateCode: handleRegenerate,
-        focusInput: () => {
-          joinInputRef.current?.focus();
-        },
-        submitJoin: submitJoinCode,
-      };
-    }
-
     return (
-      <main className="fixed inset-0 z-10 flex items-center justify-center px-5 py-6 pointer-events-none">
-        <div
-          className="pointer-events-auto w-full max-w-md rounded-2xl bg-black/88 px-7 py-8 border border-white/12"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="room-heading"
-        >
-          <h2
-            id="room-heading"
-            className="text-center text-2xl font-bold tracking-[0.16em] uppercase text-white"
-          >
-            Create Room
-          </h2>
-          <p className="mt-2 text-center text-xs text-neutral-400">
-            Room lobby preview for future online multiplayer
-          </p>
-
-          <div className="mt-6 rounded-xl border border-white/10 bg-white/[0.03] p-4">
-            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-400">
-              Room Code
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-3">
-              <span
-                data-testid="room-code-display"
-                className="font-mono text-2xl font-bold tracking-[0.22em] text-blue-400 tabular-nums"
-              >
-                {roomCode}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  aria-label="Copy Room Code"
-                  aria-current={roomFocusIndex === 0 ? 'true' : undefined}
-                  onMouseEnter={() => {
-                    if (!isFullscreen && roomFocusIndex !== 0) {
-                      onHoverSound();
-                      onRoomFocusChange(0);
-                    }
-                  }}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onRoomFocusChange(0);
-                    void handleCopy();
-                  }}
-                  className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
-                    roomFocusIndex === 0
-                      ? 'border-blue-400 bg-blue-500/20 text-white ring-1 ring-blue-400/70'
-                      : 'border-white/12 bg-white/[0.05] text-neutral-200 hover:bg-white/12'
-                  }`}
-                >
-                  {copiedCode ? (
-                    <Check className="h-3.5 w-3.5 text-blue-400" aria-hidden="true" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{copiedCode ? 'Copied' : 'Copy'}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="New Room Code"
-                  aria-current={roomFocusIndex === 1 ? 'true' : undefined}
-                  onMouseEnter={() => {
-                    if (!isFullscreen && roomFocusIndex !== 1) {
-                      onHoverSound();
-                      onRoomFocusChange(1);
-                    }
-                  }}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onRoomFocusChange(1);
-                    handleRegenerate();
-                  }}
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer transition-colors ${
-                    roomFocusIndex === 1
-                      ? 'border-blue-400 bg-blue-500/20 text-white ring-1 ring-blue-400/70'
-                      : 'border-white/12 bg-white/[0.05] text-neutral-300 hover:bg-white/12 hover:text-white'
-                  }`}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <form onSubmit={handleJoinSubmit} className="mt-5 flex flex-col gap-2">
-            <label
-              htmlFor="join-room-input"
-              className="text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-400"
-            >
-              Join Room
-            </label>
-            <div className="flex gap-2">
-              <input
-                ref={joinInputRef}
-                id="join-room-input"
-                type="text"
-                maxLength={8}
-                value={joinCode}
-                onMouseEnter={() => {
-                  if (!isFullscreen && roomFocusIndex !== 2) {
-                    onHoverSound();
-                    onRoomFocusChange(2);
-                  }
-                }}
-                onFocus={() => onRoomFocusChange(2)}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                placeholder="Enter code"
-                className={`h-10 flex-1 rounded-lg border bg-white/[0.04] px-3.5 font-mono text-sm uppercase tracking-[0.16em] text-white placeholder:text-neutral-600 focus:border-blue-500 focus:outline-none transition-colors ${
-                  roomFocusIndex === 2
-                    ? 'border-blue-400 ring-1 ring-blue-400/70'
-                    : 'border-white/12'
-                }`}
-              />
-              <button
-                type="submit"
-                aria-current={roomFocusIndex === 3 ? 'true' : undefined}
-                onMouseEnter={() => {
-                  if (!isFullscreen && roomFocusIndex !== 3) {
-                    onHoverSound();
-                    onRoomFocusChange(3);
-                  }
-                }}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onRoomFocusChange(3);
-                }}
-                className={`h-10 rounded-lg border px-5 text-xs font-semibold uppercase tracking-[0.12em] text-white cursor-pointer whitespace-nowrap transition-colors ${
-                  roomFocusIndex === 3
-                    ? 'border-blue-400 bg-blue-500/25 ring-1 ring-blue-400/70'
-                    : 'border-white/15 bg-white/[0.08] hover:bg-white/15'
-                }`}
-              >
-                Join
-              </button>
-            </div>
-          </form>
-
-          {/* Lobby Active Player Preview */}
-          <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex items-center justify-between text-xs">
-            <span className="text-neutral-400 uppercase tracking-wider font-mono text-[10px]">
-              Host
-            </span>
-            <span data-testid="room-host-player-name" className="font-semibold text-white">
-              {saveData.playerName || 'Player'}
-            </span>
-          </div>
-
-          <p
-            data-testid="room-status-note"
-            className="mt-4 text-xs leading-relaxed text-neutral-400"
-          >
-            {roomStatusMessage ??
-              'Online matchmaking is offline until a multiplayer backend is connected. Use Play with Bots from Playzone for immediate arena play.'}
-          </p>
-
-          <div className="mt-6 flex gap-2.5">
-            <button
-              type="button"
-              aria-current={roomFocusIndex === 4 ? 'true' : undefined}
-              onMouseEnter={() => {
-                if (!isFullscreen && roomFocusIndex !== 4) {
-                  onHoverSound();
-                  onRoomFocusChange(4);
-                }
-              }}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onBackToMultiplayer();
-              }}
-              className={`flex h-11 flex-1 items-center justify-center rounded-lg border text-sm font-semibold uppercase tracking-[0.12em] text-white transition-colors cursor-pointer ${
-                roomFocusIndex === 4
-                  ? 'border-blue-400 bg-white/18 ring-1 ring-blue-400/70'
-                  : 'border-white/15 bg-white/[0.06] hover:bg-white/15'
-              }`}
-            >
-              Back
-            </button>
-          </div>
-          <p className="mt-3 text-center font-mono text-[11px] tracking-[0.06em] text-neutral-500">
-            ↑/↓ Navigate · Enter Select · Esc Back
-          </p>
-        </div>
-      </main>
+      <MultiplayerRoomScreen
+        initialTab={p2pEntryTab}
+        defaultPlayerName={saveData.playerName || 'Player'}
+        role={p2pRole}
+        localPlayerId={p2pLocalPlayerId}
+        lobby={p2pLobby}
+        connectionStatus={p2pConnectionStatus}
+        statusMessage={p2pStatusMessage}
+        errorMessage={p2pErrorMessage}
+        pingMs={p2pPingMs}
+        onCreateRoom={onCreateP2PRoom}
+        onJoinRoom={onJoinP2PRoom}
+        onRetryJoin={onRetryP2PJoin}
+        onStartGame={onStartP2PGame}
+        onRenameRoom={onRenameP2PRoom}
+        onKickPlayer={onKickP2PPlayer}
+        onCloseRoom={onCloseP2PRoom}
+        onLeaveRoom={onLeaveP2PRoom}
+        onBack={onBackToMultiplayer}
+        onClearError={onClearP2PError}
+      />
     );
   }
 

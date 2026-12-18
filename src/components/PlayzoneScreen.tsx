@@ -26,8 +26,8 @@ export const PLAYZONE_CARDS: PlayzoneCardDef[] = [
   {
     id: 'multiplayer',
     title: 'Multiplayer',
-    subtitle: 'Room Lobby & Online Matchmaking Preview',
-    tag: 'Online Ready',
+    subtitle: 'WebRTC Peer-to-Peer Rooms · Up to 10 Players',
+    tag: 'WebRTC P2P',
     accentClass: 'text-blue-300 border-blue-400/30',
   },
   {
