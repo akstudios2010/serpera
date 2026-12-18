@@ -5,8 +5,10 @@ import {
   advanceP2PGameState,
   createHostRoomState,
   createInitialP2PGameState,
+  decodeP2PCompactSnapshot,
   deduplicatePlayerName,
   disconnectP2PPlayer,
+  encodeP2PCompactSnapshot,
   endP2PGameState,
   enqueueP2PPlayerDirection,
   P2P_ARENA_COLS,
@@ -16,6 +18,7 @@ import {
   toP2PGameSnapshot,
   validateHostJoinRequest,
 } from './p2pEngine';
+import { P2PInterpolator } from './p2pInterpolator';
 import {
   P2PGuestSession,
   P2PHostSession,
@@ -24,6 +27,8 @@ import {
   type PeerLikeInstance,
 } from './p2pNetwork';
 import {
+  computeAdaptiveBroadcastIntervalMs,
+  createGuestPeerId,
   createPeerJSConfig,
   DEFAULT_STUN_ICE_SERVERS,
   generateP2PRoomCode,
@@ -32,8 +37,13 @@ import {
   isValidRoomCode,
   MAX_P2P_PLAYERS,
   normalizeRoomCode,
+  P2P_DATA_CHANNEL_HIGH_WATER_BYTES,
+  P2P_FIXED_SIM_HZ,
+  P2P_FIXED_SIM_TICK_MS,
   P2P_RESPAWN_DELAY_MS,
   P2P_SIM_TICK_MS,
+  P2P_STATE_BROADCAST_MAX_MS,
+  P2P_STATE_BROADCAST_MIN_MS,
   parseTurnServersEnv,
   roomCodeToPeerId,
   shouldApplyP2PStateUpdate,
@@ -41,7 +51,7 @@ import {
 
 // ---------- Protocol Tests ----------
 
-test('p2pProtocol normalizes, validates, generates, and maps room codes deterministically', () => {
+test('p2pProtocol normalizes, validates, generates, and maps room codes directly to PeerJS IDs', () => {
   assert.equal(normalizeRoomCode(' ab-3x9q!! '), 'AB3X9Q');
   assert.equal(normalizeRoomCode('abcdef123'), 'ABCDEF');
   assert.equal(isValidRoomCode('AB3X9Q'), true);
@@ -52,8 +62,13 @@ test('p2pProtocol normalizes, validates, generates, and maps room codes determin
   assert.equal(generated.length, 6);
   assert.equal(isValidRoomCode(generated), true);
 
-  assert.equal(roomCodeToPeerId('ab3x9q'), 'serpera-snake-room-AB3X9Q');
+  assert.equal(roomCodeToPeerId('ab3x9q'), 'AB3X9Q');
   assert.throws(() => roomCodeToPeerId('123'));
+
+  const g1 = createGuestPeerId();
+  const g2 = createGuestPeerId();
+  assert.match(g1, /^sp-[a-z0-9]+$/i);
+  assert.notEqual(g1, g2);
 });
 
 test('p2pProtocol PeerJS config includes public STUN servers and optional TURN servers', () => {
@@ -374,8 +389,10 @@ class MockDataConnection implements PeerLikeDataConnection {
   readonly peer: string;
   open = false;
   peerConnection = null;
+  dataChannel: { bufferedAmount: number } | null = null;
   private listeners = new Map<string, Listener[]>();
   partner: MockDataConnection | null = null;
+  sentMessages: unknown[] = [];
 
   constructor(remotePeerId: string) {
     this.peer = remotePeerId;
@@ -396,6 +413,7 @@ class MockDataConnection implements PeerLikeDataConnection {
 
   send(data: unknown) {
     if (!this.open || !this.partner || !this.partner.open) return;
+    this.sentMessages.push(data);
     const cloned = JSON.parse(JSON.stringify(data));
     const partner = this.partner;
     queueMicrotask(() => {
@@ -514,6 +532,7 @@ test('p2pNetwork performs full PeerJS DataChannel handshake, password check, roo
   const peerFactory = hub.createFactory();
 
   let hostLobby = null as ReturnType<P2PHostSession['getRoomSnapshot']> | null;
+  let roomReadyId = '';
   const receivedInputs: Array<{ playerId: string; dir: string; seq: number }> = [];
   const host = new P2PHostSession({
     roomName: 'Arena Alpha',
@@ -525,6 +544,9 @@ test('p2pNetwork performs full PeerJS DataChannel handshake, password check, roo
     initialRoomCode: 'TEST99',
     peerFactory,
     callbacks: {
+      onRoomReady: (_lobby, peerId) => {
+        roomReadyId = peerId;
+      },
       onLobbyChange: (lobby) => {
         hostLobby = lobby;
       },
@@ -533,13 +555,16 @@ test('p2pNetwork performs full PeerJS DataChannel handshake, password check, roo
       },
     },
   });
+  assert.equal(host.isRoomAvailable(), false);
   host.start();
   await flushMicrotasks();
 
   assert.equal(host.getRoomCode(), 'TEST99');
+  assert.equal(roomReadyId, 'TEST99');
+  assert.equal(host.isRoomAvailable(), true);
   assert.equal(host.getRoomSnapshot().players.length, 1);
 
-  // 1. Offline room -> peer-unavailable -> Host Unavailable
+  // 1. Offline room -> peer-unavailable -> Host not registered or offline
   let offlineError = '';
   const offlineGuest = new P2PGuestSession({
     roomCode: 'NOPE99',
@@ -554,7 +579,7 @@ test('p2pNetwork performs full PeerJS DataChannel handshake, password check, roo
   });
   offlineGuest.connect();
   await flushMicrotasks();
-  assert.match(offlineError, /Host Unavailable/i);
+  assert.match(offlineError, /Host not registered or offline/i);
   offlineGuest.leaveRoom();
 
   // 2. Wrong password rejected BEFORE join success
@@ -812,5 +837,290 @@ test('p2pEngine supports Unlimited match length (roundSeconds = 0) without timer
   assert.equal(ended.status, 'ended');
   assert.equal(ended.winnerId, 'h1');
 });
+
+test('p2pNetwork detects ICE connection failure immediately before DataChannel opens and handles Host peer close', async () => {
+  const hub = new MockPeerHub();
+  const baseFactory = hub.createFactory();
+
+  const host = new P2PHostSession({
+    roomName: 'ICE Guard',
+    username: 'Host',
+    skinId: 'acid-arcade',
+    maxPlayers: 4,
+    initialRoomCode: 'ICE123',
+    peerFactory: baseFactory,
+    callbacks: {},
+  });
+  host.start();
+  await flushMicrotasks();
+  assert.equal(host.isRoomAvailable(), true);
+
+  let iceErr = '';
+  const failingGuest = new P2PGuestSession({
+    roomCode: 'ICE123',
+    username: 'Guest',
+    skinId: 'acid-arcade',
+    peerFactory: (id, opts) => {
+      const peer = baseFactory(id, opts);
+      return {
+        get id() {
+          return peer.id;
+        },
+        get destroyed() {
+          return peer.destroyed;
+        },
+        get disconnected() {
+          return peer.disconnected;
+        },
+        on: (ev, fn) => peer.on(ev, fn),
+        reconnect: () => peer.reconnect(),
+        destroy: () => peer.destroy(),
+        connect: (targetId) => {
+          const fakeListeners = new Map<string, Listener[]>();
+          const fakeConn: PeerLikeDataConnection = {
+            peer: targetId,
+            open: false,
+            peerConnection: null,
+            send: () => {},
+            close: () => {},
+            on: (ev, fn) => {
+              const arr = fakeListeners.get(ev) ?? [];
+              arr.push(fn);
+              fakeListeners.set(ev, arr);
+              return fakeConn;
+            },
+          };
+          queueMicrotask(() => {
+            for (const fn of fakeListeners.get('iceStateChanged') ?? []) {
+              fn('failed');
+            }
+          });
+          return fakeConn;
+        },
+      };
+    },
+    callbacks: {
+      onJoinError: (_reason, msg) => {
+        iceErr = msg;
+      },
+    },
+  });
+  failingGuest.connect();
+  await flushMicrotasks();
+  assert.match(iceErr, /ICE connection failed/i);
+  failingGuest.leaveRoom();
+
+  host.closeRoom();
+  await flushMicrotasks(80);
+  assert.equal(host.isRoomAvailable(), false);
+});
+
+test('p2pProtocol fixed sim constants, adaptive broadcast cadence, and compact wire codec reduce payload size cleanly', () => {
+  assert.equal(P2P_ARENA_COLS, 40);
+  assert.equal(P2P_ARENA_ROWS, 24);
+  assert.equal(P2P_FIXED_SIM_HZ, 25);
+  assert.equal(P2P_FIXED_SIM_TICK_MS, 40);
+
+  const twoPlayerRate = computeAdaptiveBroadcastIntervalMs(2, 0);
+  const tenPlayerRate = computeAdaptiveBroadcastIntervalMs(10, 0);
+  const congestedRate = computeAdaptiveBroadcastIntervalMs(
+    4,
+    P2P_DATA_CHANNEL_HIGH_WATER_BYTES + 1024,
+  );
+  assert.ok(
+    twoPlayerRate >= P2P_STATE_BROADCAST_MIN_MS &&
+      twoPlayerRate <= P2P_STATE_BROADCAST_MAX_MS,
+  );
+  assert.ok(tenPlayerRate > twoPlayerRate);
+  assert.equal(congestedRate, P2P_STATE_BROADCAST_MAX_MS);
+
+  const players = Array.from({ length: 10 }, (_, idx) => ({
+    id: `p-${idx}`,
+    name: `Snake${idx}`,
+    skinId: 'acid-arcade',
+    isHost: idx === 0,
+    connected: true,
+    joinedAt: idx + 1,
+    pingMs: idx * 5,
+  }));
+  let game = createInitialP2PGameState(players, { roundSeconds: 90 });
+  const snap0 = toP2PGameSnapshot(game, [], 1000);
+  const kfWire = encodeP2PCompactSnapshot(snap0, null, true, 1000);
+  assert.equal(kfWire.kf, 1);
+  assert.equal(kfWire.c, 40);
+  assert.equal(kfWire.r, 24);
+
+  const decoded0 = decodeP2PCompactSnapshot(kfWire, null);
+  assert.equal(decoded0.needsKeyframe, false);
+  assert.equal(decoded0.snapshot?.snakes.length, 10);
+
+  // Advance one 40ms simulation tick (same grid cell tick -> delta omits stationary foods & metadata)
+  game = advanceP2PGameState(game, P2P_FIXED_SIM_TICK_MS, () => 0.5).state;
+  const snap1 = toP2PGameSnapshot(game, game.lastEvents, 1040);
+  const deltaWire = encodeP2PCompactSnapshot(snap1, snap0, false, 1040);
+  assert.equal(deltaWire.kf, 0);
+  assert.equal(deltaWire.fd, undefined);
+  assert.ok(JSON.stringify(deltaWire).length < JSON.stringify(snap1).length * 0.65);
+
+  // Decoding a delta without prior baseline triggers keyframe recovery request
+  const missingBaseline = decodeP2PCompactSnapshot(deltaWire, null);
+  assert.equal(missingBaseline.needsKeyframe, true);
+  assert.equal(missingBaseline.snapshot, null);
+
+  // Decoding against baseline preserves all 10 snakes and accurate metadata
+  const decoded1 = decodeP2PCompactSnapshot(deltaWire, decoded0.snapshot);
+  assert.equal(decoded1.needsKeyframe, false);
+  assert.equal(decoded1.snapshot?.snakes.length, 10);
+  assert.equal(decoded1.snapshot?.snakes[9].name, 'Snake9');
+});
+
+test('P2PInterpolator smoothly interpolates across same-tick and cross-tick snapshots without rewinding or hiding remote snakes on delayed packets', () => {
+  const players = [
+    {
+      id: 'host',
+      name: 'Host',
+      skinId: 'acid-arcade',
+      isHost: true,
+      connected: true,
+      joinedAt: 1,
+      pingMs: 0,
+    },
+    {
+      id: 'guest',
+      name: 'Guest',
+      skinId: 'neon-volt',
+      isHost: false,
+      connected: true,
+      joinedAt: 2,
+      pingMs: 18,
+    },
+  ];
+  let game = createInitialP2PGameState(players, { roundSeconds: 60 });
+  const interp = new P2PInterpolator();
+
+  // Feed snapshots simulated at ~15 Hz (every 66ms)
+  const localStartMs = 10_000;
+  const timeline: number[] = [];
+  let prevProgress = -1;
+  for (let i = 0; i < 8; i++) {
+    const dt = i === 0 ? 0 : 66;
+    if (dt > 0) {
+      game = advanceP2PGameState(game, dt, () => 0.5).state;
+    }
+    const snap = toP2PGameSnapshot(game, game.lastEvents, localStartMs + i * 66);
+    interp.pushSnapshot(snap, localStartMs + i * 66);
+    timeline.push(snap.elapsedMs);
+  }
+
+  // Sample at 60 FPS across the buffered window -> all 2 snakes remain visible and render state updates monotonically
+  let lastSeenElapsed = -1;
+  for (let f = 0; f < 25; f++) {
+    const now = localStartMs + 160 + f * 16.6;
+    const sample = interp.sample(now, 'guest');
+    assert.ok(sample);
+    assert.equal(sample.renderState.snakes.length, 2);
+    assert.equal(sample.renderState.snakes[0].id, 'guest');
+    assert.equal(sample.renderState.snakes[1].id, 'host');
+    assert.ok(sample.tickProgress >= 0 && sample.tickProgress <= 1);
+    assert.ok(sample.snapshot.elapsedMs >= lastSeenElapsed);
+    lastSeenElapsed = sample.snapshot.elapsedMs;
+    prevProgress = sample.tickProgress;
+  }
+  assert.ok(prevProgress >= 0);
+
+  // Delayed packet simulation: advance wall clock +250ms with no new snapshots -> remote snake MUST stay visible
+  const delayedSample = interp.sample(localStartMs + 900, 'guest');
+  assert.ok(delayedSample);
+  assert.equal(delayedSample.renderState.snakes.length, 2);
+  assert.equal(delayedSample.renderState.snakes[1].alive, true);
+});
+
+test('P2PHostSession broadcasts compact updates, skips only congested DataChannels without blocking healthy peers, and recovers missing keyframes', async () => {
+  const hub = new MockPeerHub();
+  const peerFactory = hub.createFactory();
+
+  const host = new P2PHostSession({
+    roomName: 'Perf Arena',
+    username: 'Host',
+    skinId: 'acid-arcade',
+    maxPlayers: 4,
+    initialRoomCode: 'PERF99',
+    peerFactory,
+    callbacks: {},
+  });
+  host.start();
+  await flushMicrotasks();
+
+  const g1Snaps: number[] = [];
+  const g2Snaps: number[] = [];
+
+  const guest1 = new P2PGuestSession({
+    roomCode: 'PERF99',
+    username: 'HealthyGuest',
+    skinId: 'acid-arcade',
+    peerFactory,
+    callbacks: {
+      onGameState: (snap) => g1Snaps.push(snap.seq),
+    },
+  });
+  const guest2 = new P2PGuestSession({
+    roomCode: 'PERF99',
+    username: 'SlowGuest',
+    skinId: 'acid-arcade',
+    peerFactory,
+    callbacks: {
+      onGameState: (snap) => g2Snaps.push(snap.seq),
+    },
+  });
+
+  guest1.connect();
+  guest2.connect();
+  await flushMicrotasks();
+
+  try {
+    let game = createInitialP2PGameState(host.getRoomSnapshot().players, { roundSeconds: 60 });
+    host.setPhaseAndBroadcastGame(toP2PGameSnapshot(game, []));
+    await flushMicrotasks();
+    assert.equal(g1Snaps.length, 1);
+    assert.equal(g2Snaps.length, 1);
+
+    // Simulate DataChannel backpressure strictly on guest2's host-side connection
+    const hostConns = (host as unknown as { connectionsByClientId: Map<string, MockDataConnection> })
+      .connectionsByClientId;
+    const g2Conn = hostConns.get(guest2.clientId)!;
+    g2Conn.dataChannel = { bufferedAmount: P2P_DATA_CHANNEL_HIGH_WATER_BYTES + 4096 };
+
+    game = advanceP2PGameState(game, P2P_FIXED_SIM_TICK_MS, () => 0.5).state;
+    host.broadcastGameSnapshot(toP2PGameSnapshot(game, []));
+    await flushMicrotasks();
+
+    // Healthy guest1 receives delta immediately, congested guest2 is skipped for intermediate delta
+    assert.equal(g1Snaps.length, 2);
+    assert.equal(g2Snaps.length, 1);
+
+    // Backpressure drains on guest2 -> next broadcast automatically sends a full keyframe to guest2 so it resyncs cleanly
+    g2Conn.dataChannel.bufferedAmount = 0;
+    game = advanceP2PGameState(game, P2P_FIXED_SIM_TICK_MS, () => 0.5).state;
+    host.broadcastGameSnapshot(toP2PGameSnapshot(game, []));
+    await flushMicrotasks();
+    assert.equal(g1Snaps.length, 3);
+    assert.equal(g2Snaps.length, 2);
+
+    // Disconnecting guest2 does not interrupt guest1 receiving updates
+    guest2.leaveRoom();
+    await flushMicrotasks(80);
+    game = advanceP2PGameState(game, P2P_SIM_TICK_MS, () => 0.5).state;
+    host.broadcastGameSnapshot(toP2PGameSnapshot(game, []));
+    await flushMicrotasks();
+    assert.equal(g1Snaps.length, 4);
+  } finally {
+    guest1.leaveRoom();
+    guest2.leaveRoom();
+    host.closeRoom();
+    await flushMicrotasks(80);
+  }
+});
+
+
 
 

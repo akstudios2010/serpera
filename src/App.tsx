@@ -91,6 +91,8 @@ import {
   createInitialSnakeState,
   computeGridDimensions,
   enqueueDirection,
+  FIXED_GRID_COLS,
+  FIXED_GRID_ROWS,
   fitGridToViewport,
   getTickIntervalMs,
   stepSinglePlayerEffects,
@@ -155,17 +157,19 @@ import {
   enqueueP2PPlayerDirection,
   P2P_ARENA_COLS,
   P2P_ARENA_ROWS,
-  p2pSnapshotToRenderState,
+  syncP2PRenderBuffer,
   toP2PGameSnapshot,
   type P2PGameState,
 } from './game/p2pEngine';
+import { P2PInterpolator } from './game/p2pInterpolator';
 import {
   P2PGuestSession,
   P2PHostSession,
   type P2PConnectionStatus,
 } from './game/p2pNetwork';
 import {
-  P2P_STATE_BROADCAST_MS,
+  computeAdaptiveBroadcastIntervalMs,
+  P2P_FIXED_SIM_TICK_MS,
   shouldApplyP2PStateUpdate,
   type P2PGameSnapshot,
   type P2PLobbySnapshot,
@@ -629,6 +633,11 @@ export default function App() {
   const guestSessionRef = useRef<P2PGuestSession | null>(null);
   const p2pHostGameRef = useRef<P2PGameState | null>(null);
   const p2pLatestSnapshotRef = useRef<P2PGameSnapshot | null>(null);
+  const p2pInterpolatorRef = useRef<P2PInterpolator>(new P2PInterpolator());
+  const p2pHostRenderBufRef = useRef<BotMatchState | null>(null);
+  const p2pHostRenderSeqRef = useRef<number>(-1);
+  const p2pLastSimTickAtRef = useRef<number>(0);
+  const p2pPendingEventsRef = useRef<P2PRoundEvent[]>([]);
   const p2pLastSnapshotAtRef = useRef<number>(0);
   const p2pLastBroadcastAtRef = useRef<number>(0);
   const p2pLastHudSyncAtRef = useRef<number>(0);
@@ -640,6 +649,7 @@ export default function App() {
   } | null>(null);
   const p2pAppliedSeqRef = useRef<number>(0);
   const p2pAppliedTickRef = useRef<number>(0);
+  const triggerCanvasResizeRef = useRef<() => void>(() => {});
   const settingsFocusRowRef = useRef<number>(settingsFocusRow);
   const pauseSelectedRef = useRef<number>(pauseSelectedIndex);
   const gameOverSelectedRef = useRef<number>(gameOverSelectedIndex);
@@ -1706,6 +1716,7 @@ export default function App() {
       settings: settingsRef.current,
       ownedSkins: saveDataRef.current.ownedSkins,
       highScore: highScoreRef.current,
+      grid: gridRef.current,
       snake: snakeStateRef.current,
       botMatch: botMatchRef.current,
     });
@@ -2386,6 +2397,11 @@ export default function App() {
     }
     p2pHostGameRef.current = null;
     p2pLatestSnapshotRef.current = null;
+    p2pInterpolatorRef.current.reset();
+    p2pHostRenderBufRef.current = null;
+    p2pHostRenderSeqRef.current = -1;
+    p2pLastSimTickAtRef.current = 0;
+    p2pPendingEventsRef.current = [];
     p2pLastSnapshotAtRef.current = 0;
     p2pLastBroadcastAtRef.current = 0;
     p2pLastHudSyncAtRef.current = 0;
@@ -2478,6 +2494,12 @@ export default function App() {
         height,
       );
       p2pLatestSnapshotRef.current = initialSnapshot;
+      p2pInterpolatorRef.current.reset();
+      p2pInterpolatorRef.current.pushSnapshot(initialSnapshot, performance.now());
+      p2pHostRenderBufRef.current = null;
+      p2pHostRenderSeqRef.current = -1;
+      p2pLastSimTickAtRef.current = performance.now();
+      p2pPendingEventsRef.current = [];
       p2pLastSnapshotAtRef.current = performance.now();
       p2pLastHudSyncAtRef.current = performance.now();
       p2pAppliedSeqRef.current = initialSnapshot.seq;
@@ -2492,6 +2514,7 @@ export default function App() {
       gameStateRef.current = targetState;
       syncCursorVisibility();
       setGameState(targetState);
+      ensureRafRef.current();
     },
     [syncCursorVisibility],
   );
@@ -2652,13 +2675,21 @@ export default function App() {
         applyCursorVisibility(true);
         requestAnimationFrame(() => {
           applyCursorVisibility(true);
+          triggerCanvasResizeRef.current();
         });
       } else {
         syncCursorVisibility();
         if (wasFullscreen && gameStateRef.current === 'playing') {
           pauseGame();
         }
+        requestAnimationFrame(() => {
+          triggerCanvasResizeRef.current();
+        });
       }
+      triggerCanvasResizeRef.current();
+      window.setTimeout(() => {
+        triggerCanvasResizeRef.current();
+      }, 90);
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
@@ -3605,6 +3636,11 @@ export default function App() {
             setP2pConnectionStatus(status);
             setP2pStatusMessage(note);
           },
+          onRoomReady: (lobby) => {
+            p2pLobbyRef.current = lobby;
+            setP2pLobby(lobby);
+            setP2pErrorMessage(null);
+          },
           onLobbyChange: (lobby) => {
             p2pLobbyRef.current = lobby;
             setP2pLobby(lobby);
@@ -3669,9 +3705,9 @@ export default function App() {
       setP2pRole('host');
       p2pLocalPlayerIdRef.current = session.hostId;
       setP2pLocalPlayerId(session.hostId);
-      const initialLobby = session.getRoomSnapshot();
-      p2pLobbyRef.current = initialLobby;
-      setP2pLobby(initialLobby);
+      // Do NOT expose lobby/room code until PeerJS 'open' confirms registration on signaling.
+      p2pLobbyRef.current = null;
+      setP2pLobby(null);
       session.start();
     },
     [teardownP2PSession],
@@ -3736,6 +3772,7 @@ export default function App() {
             const nowMs = performance.now();
             p2pLatestSnapshotRef.current = game;
             p2pLastSnapshotAtRef.current = nowMs;
+            p2pInterpolatorRef.current.pushSnapshot(game, nowMs);
 
             if (game.events.length > 0) {
               playP2PRoundEvents(game.events);
@@ -3758,7 +3795,7 @@ export default function App() {
               setGameState('gameover');
             } else if (
               game.events.length > 0 ||
-              nowMs - p2pLastHudSyncAtRef.current >= 120
+              nowMs - p2pLastHudSyncAtRef.current >= 140
             ) {
               p2pLastHudSyncAtRef.current = nowMs;
               setP2pHudSnapshot(game);
@@ -3768,6 +3805,9 @@ export default function App() {
             soundManager.playMenuSelect();
             p2pHostGameRef.current = null;
             p2pLatestSnapshotRef.current = null;
+            p2pInterpolatorRef.current.reset();
+            p2pHostRenderBufRef.current = null;
+            p2pHostRenderSeqRef.current = -1;
             p2pAppliedSeqRef.current = 0;
             p2pAppliedTickRef.current = 0;
             setP2pHudSnapshot(null);
@@ -3882,6 +3922,9 @@ export default function App() {
     soundManager.playMenuSelect();
     p2pHostGameRef.current = null;
     p2pLatestSnapshotRef.current = null;
+    p2pInterpolatorRef.current.reset();
+    p2pHostRenderBufRef.current = null;
+    p2pHostRenderSeqRef.current = -1;
     p2pAppliedSeqRef.current = 0;
     p2pAppliedTickRef.current = 0;
     setP2pHudSnapshot(null);
@@ -3992,7 +4035,12 @@ export default function App() {
           height,
         );
       } else {
-        gridRef.current = computeGridDimensions(width, height);
+        gridRef.current = fitGridToViewport(
+          FIXED_GRID_COLS,
+          FIXED_GRID_ROWS,
+          width,
+          height,
+        );
       }
 
       if (bgSnakesRef.current.length === 0) {
@@ -4002,16 +4050,134 @@ export default function App() {
       ensureRafRef.current();
     };
 
+    const handleOrientationResize = () => {
+      resize();
+      window.setTimeout(resize, 110);
+    };
+
+    triggerCanvasResizeRef.current = resize;
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', handleOrientationResize);
 
     return () => {
+      triggerCanvasResizeRef.current = () => {};
       observer.disconnect();
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', handleOrientationResize);
     };
   }, []);
+
+  // Decoupled Host Authoritative Simulation (25 TPS) & Independent Network Broadcast Loop (10-20 Hz adaptive)
+  useEffect(() => {
+    if (
+      gameMode !== 'p2p' ||
+      p2pRole !== 'host' ||
+      (gameState !== 'playing' && gameState !== 'paused')
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let lastSimWallMs = performance.now();
+    let simAccumulatorMs = 0;
+    let netTimerId = 0;
+    p2pLastSimTickAtRef.current = lastSimWallMs;
+
+    const simIntervalId = window.setInterval(() => {
+      if (cancelled) return;
+      const hostGame = p2pHostGameRef.current;
+      if (!hostGame || hostGame.status !== 'playing') return;
+
+      const now = performance.now();
+      const rawDt = Math.max(0, Math.min(200, now - lastSimWallMs));
+      lastSimWallMs = now;
+      simAccumulatorMs = Math.min(200, simAccumulatorMs + rawDt);
+
+      let working = hostGame;
+      let anyEnded = false;
+      while (simAccumulatorMs >= P2P_FIXED_SIM_TICK_MS) {
+        simAccumulatorMs -= P2P_FIXED_SIM_TICK_MS;
+        p2pLastSimTickAtRef.current = now;
+        const stepRes = advanceP2PGameState(
+          working,
+          P2P_FIXED_SIM_TICK_MS,
+          Math.random,
+        );
+        working = stepRes.state;
+        if (stepRes.events.length > 0) {
+          playP2PRoundEvents(stepRes.events);
+          p2pPendingEventsRef.current.push(...stepRes.events);
+        }
+        if (working.status === 'ended') {
+          anyEnded = true;
+          break;
+        }
+      }
+
+      p2pHostGameRef.current = working;
+
+      if (anyEnded) {
+        const flushedEvents = p2pPendingEventsRef.current.splice(0);
+        const endSnap = toP2PGameSnapshot(working, flushedEvents);
+        p2pLatestSnapshotRef.current = endSnap;
+        p2pLastBroadcastAtRef.current = now;
+        p2pLastHudSyncAtRef.current = now;
+        hostSessionRef.current?.broadcastGameSnapshot(endSnap, true);
+        soundManager.playVictory();
+        setP2pHudSnapshot(endSnap);
+        gameStateRef.current = 'gameover';
+        syncCursorVisibility();
+        setGameState('gameover');
+      }
+    }, P2P_FIXED_SIM_TICK_MS);
+
+    const scheduleNetworkBroadcast = () => {
+      if (cancelled) return;
+      const metrics = hostSessionRef.current?.getNetworkMetrics() ?? {
+        playerCount: 2,
+        maxBufferedBytes: 0,
+      };
+      const delayMs = computeAdaptiveBroadcastIntervalMs(
+        metrics.playerCount,
+        metrics.maxBufferedBytes,
+      );
+      netTimerId = window.setTimeout(() => {
+        if (cancelled) return;
+        const now = performance.now();
+        const hostGame = p2pHostGameRef.current;
+        if (hostGame && hostGame.status === 'playing') {
+          const flushedEvents = p2pPendingEventsRef.current.splice(0);
+          const snap = toP2PGameSnapshot(hostGame, flushedEvents);
+          p2pLatestSnapshotRef.current = snap;
+          p2pLastSnapshotAtRef.current = now;
+          p2pLastBroadcastAtRef.current = now;
+          hostSessionRef.current?.broadcastGameSnapshot(snap);
+
+          if (
+            flushedEvents.length > 0 ||
+            now - p2pLastHudSyncAtRef.current >= 140
+          ) {
+            p2pLastHudSyncAtRef.current = now;
+            setP2pHudSnapshot(snap);
+          }
+        }
+        scheduleNetworkBroadcast();
+      }, delayMs);
+    };
+
+    scheduleNetworkBroadcast();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(simIntervalId);
+      if (netTimerId) {
+        window.clearTimeout(netTimerId);
+      }
+    };
+  }, [gameMode, gameState, p2pRole, playP2PRoundEvents, syncCursorVisibility]);
 
   // Main 60 FPS requestAnimationFrame loop (mounted once, pauses when arena is frozen)
   useEffect(() => {
@@ -5241,58 +5407,24 @@ export default function App() {
         if (state === 'playing' || state === 'paused' || state === 'gameover') {
           stepParticlePool(particlePoolRef.current, dtSec);
         }
-
-        if (
-          p2pRoleRef.current === 'host' &&
-          p2pHostGameRef.current &&
-          p2pHostGameRef.current.status === 'playing' &&
-          (state === 'playing' || state === 'paused')
-        ) {
-          const stepRes = advanceP2PGameState(
-            p2pHostGameRef.current,
-            dtMs,
-            Math.random,
-          );
-          p2pHostGameRef.current = stepRes.state;
-          if (stepRes.events.length > 0) {
-            playP2PRoundEvents(stepRes.events);
-          }
-
-          if (
-            stepRes.stepped ||
-            now - p2pLastBroadcastAtRef.current >= P2P_STATE_BROADCAST_MS
-          ) {
-            const snap = toP2PGameSnapshot(stepRes.state, stepRes.events);
-            p2pLatestSnapshotRef.current = snap;
-            p2pLastSnapshotAtRef.current = now;
-            p2pLastBroadcastAtRef.current = now;
-            hostSessionRef.current?.broadcastGameSnapshot(snap);
-
-            if (stepRes.state.status === 'ended') {
-              soundManager.playVictory();
-              p2pLastHudSyncAtRef.current = now;
-              setP2pHudSnapshot(snap);
-              gameStateRef.current = 'gameover';
-              syncCursorVisibility();
-              setGameState('gameover');
-            } else if (
-              stepRes.events.length > 0 ||
-              now - p2pLastHudSyncAtRef.current >= 120
-            ) {
-              p2pLastHudSyncAtRef.current = now;
-              setP2pHudSnapshot(snap);
-            }
-          }
-        }
-
-        const p2pSnap = p2pLatestSnapshotRef.current;
-        if (p2pSnap) {
-          if (p2pSnap.status === 'ended') {
+        // Rendering NEVER triggers simulation ticks or network broadcasts:
+        // Host reads authoritative p2pHostGameRef interpolated across 40ms sim ticks;
+        // Guest reads buffered P2PInterpolator timeline cleanly.
+        if (p2pRoleRef.current === 'host' && p2pHostGameRef.current) {
+          const hostGame = p2pHostGameRef.current;
+          if (hostGame.status === 'ended') {
             tickProgress = 1;
             botTickProgress = 1;
           } else {
-            const interval = Math.max(40, p2pSnap.tickIntervalMs || 115);
-            const p = Math.min(1, Math.max(0, (now - p2pLastSnapshotAtRef.current) / interval));
+            const subTickElapsed = Math.max(
+              0,
+              Math.min(P2P_FIXED_SIM_TICK_MS, now - p2pLastSimTickAtRef.current),
+            );
+            const interval = Math.max(40, hostGame.tickIntervalMs);
+            const p = Math.min(
+              1,
+              Math.max(0, (hostGame.tickAccumulatorMs + subTickElapsed) / interval),
+            );
             tickProgress = p;
             botTickProgress = p;
           }
@@ -6084,30 +6216,71 @@ export default function App() {
                   Boolean(playerAbilities.infiniteMagnet),
                   activeBackgroundId,
                 );
-              } else if (
-                mode === 'p2p' &&
-                p2pLatestSnapshotRef.current
-              ) {
-                const p2pSnap = p2pLatestSnapshotRef.current;
-                const localId =
-                  p2pLocalPlayerIdRef.current ?? p2pSnap.snakes[0]?.id ?? '';
-                const renderMatch = p2pSnapshotToRenderState(p2pSnap, localId);
-                drawBotMatch(
-                  ctx,
-                  renderMatch,
-                  gridRef.current,
-                  tickProgress,
-                  now / 1000,
-                  particlePoolRef.current,
-                  botTickProgress,
-                  null,
-                  deadBotFadeRef.current,
-                  currentSettings.vfx,
-                  false,
-                  false,
-                  false,
-                  activeBackgroundId,
-                );
+              } else if (mode === 'p2p') {
+                let p2pRenderState: BotMatchState | null = null;
+                let p2pDrawProgress = tickProgress;
+
+                if (
+                  p2pRoleRef.current === 'host' &&
+                  p2pHostGameRef.current
+                ) {
+                  const hg = p2pHostGameRef.current;
+                  const localId =
+                    p2pLocalPlayerIdRef.current ?? hg.snakes[0]?.id ?? '';
+                  if (
+                    !p2pHostRenderBufRef.current ||
+                    p2pHostRenderSeqRef.current !== hg.seq ||
+                    hg.foods.some((f) => f.pulledBySnakeId !== null)
+                  ) {
+                    const hostSnap = toP2PGameSnapshot(hg, hg.lastEvents);
+                    p2pHostRenderBufRef.current = syncP2PRenderBuffer(
+                      p2pHostRenderBufRef.current,
+                      hostSnap,
+                      localId,
+                    );
+                    p2pHostRenderSeqRef.current = hg.seq;
+                  }
+                  p2pRenderState = p2pHostRenderBufRef.current;
+                } else {
+                  const localId =
+                    p2pLocalPlayerIdRef.current ??
+                    p2pLatestSnapshotRef.current?.snakes[0]?.id ??
+                    '';
+                  const interpSample = p2pInterpolatorRef.current.sample(
+                    now,
+                    localId,
+                  );
+                  if (interpSample) {
+                    p2pRenderState = interpSample.renderState;
+                    p2pDrawProgress = interpSample.tickProgress;
+                  } else if (p2pLatestSnapshotRef.current) {
+                    p2pHostRenderBufRef.current = syncP2PRenderBuffer(
+                      p2pHostRenderBufRef.current,
+                      p2pLatestSnapshotRef.current,
+                      localId,
+                    );
+                    p2pRenderState = p2pHostRenderBufRef.current;
+                  }
+                }
+
+                if (p2pRenderState) {
+                  drawBotMatch(
+                    ctx,
+                    p2pRenderState,
+                    gridRef.current,
+                    p2pDrawProgress,
+                    now / 1000,
+                    particlePoolRef.current,
+                    p2pDrawProgress,
+                    null,
+                    deadBotFadeRef.current,
+                    currentSettings.vfx,
+                    false,
+                    false,
+                    false,
+                    activeBackgroundId,
+                  );
+                }
               } else if (
                 (mode === 'bots' || mode === 'level') &&
                 botMatchRef.current
@@ -8405,8 +8578,9 @@ export default function App() {
       // Multiplayer Room Form & Lobby Controls (defer native keyboard behavior to inputs/selects/buttons)
       if (state === 'room') {
         if (e.repeat) return;
-        if (e.code === 'Escape' && p2pRoleRef.current === 'none') {
+        if (e.code === 'Escape' && !p2pLobbyRef.current) {
           soundManager.playMenuSelect();
+          teardownP2PSession(null);
           setGameState('multiplayer');
         }
         return;
@@ -9114,6 +9288,7 @@ export default function App() {
         onBackFromCustomizations={exitCustomizations}
         onBackToMultiplayer={() => {
           soundManager.playMenuSelect();
+          teardownP2PSession(null);
           setGameState('multiplayer');
         }}
         onOpenCustomizations={(cat = 'skins') => {

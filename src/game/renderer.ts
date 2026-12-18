@@ -70,10 +70,13 @@ export function buildInterpolatedSnakePoints(
     const prev = prevSegments[i] ?? curr;
     const dx = shortestToroidalDelta(prev.x, curr.x, cols);
     const dy = shortestToroidalDelta(prev.y, curr.y, rows);
-    interpGrid[i] = {
-      gx: wrapFloatCoord(prev.x + dx * clampedT, cols),
-      gy: wrapFloatCoord(prev.y + dy * clampedT, rows),
-    };
+    const snapJump = Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5;
+    interpGrid[i] = snapJump
+      ? { gx: curr.x, gy: curr.y }
+      : {
+          gx: wrapFloatCoord(prev.x + dx * clampedT, cols),
+          gy: wrapFloatCoord(prev.y + dy * clampedT, rows),
+        };
   }
 
   const out: Vec2[] = [
@@ -248,13 +251,19 @@ function splitWrappedPolyline(
     if (wrapped) {
       const dx = shortestToroidalDelta(prev.x, curr.x, width);
       const dy = shortestToroidalDelta(prev.y, curr.y, height);
-      currentChain.push({ x: prev.x + dx, y: prev.y + dy });
-      chains.push(currentChain);
+      const isEdgeWrap = Math.hypot(dx, dy) <= Math.max(width, height) * 0.22;
+      if (isEdgeWrap) {
+        currentChain.push({ x: prev.x + dx, y: prev.y + dy });
+        chains.push(currentChain);
 
-      currentChain = [
-        { x: curr.x - dx, y: curr.y - dy },
-        { x: curr.x, y: curr.y },
-      ];
+        currentChain = [
+          { x: curr.x - dx, y: curr.y - dy },
+          { x: curr.x, y: curr.y },
+        ];
+      } else {
+        chains.push(currentChain);
+        currentChain = [{ x: curr.x, y: curr.y }];
+      }
     } else {
       currentChain.push({ x: curr.x, y: curr.y });
     }
@@ -1921,9 +1930,21 @@ export function drawBackgroundTheme(
   if (showBoundary) {
     const bw = grid.cols * grid.cellSize;
     const bh = grid.rows * grid.cellSize;
+    const bx = grid.offsetX;
+    const by = grid.offsetY;
+
+    // Subtle letterbox/pillarbox darkening outside the fixed logical arena so wrap edges are unmistakable
+    if (bx > 0 || by > 0 || bx + bw < width || by + bh < height) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+      if (by > 0) ctx.fillRect(0, 0, width, by);
+      if (by + bh < height) ctx.fillRect(0, by + bh, width, height - (by + bh));
+      if (bx > 0) ctx.fillRect(0, by, bx, bh);
+      if (bx + bw < width) ctx.fillRect(bx + bw, by, width - (bx + bw), bh);
+    }
+
     ctx.strokeStyle = getBackgroundById(themeId).boundaryColor;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(grid.offsetX + 0.5, grid.offsetY + 0.5, bw - 1, bh - 1);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5);
   }
 }
 

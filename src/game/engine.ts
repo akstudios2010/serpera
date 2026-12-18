@@ -106,19 +106,19 @@ export function directionVector(dir: Direction): GridPoint {
   }
 }
 
+export const FIXED_GRID_COLS = 40;
+export const FIXED_GRID_ROWS = 24;
+
 export function computeGridDimensions(
   viewportWidth: number,
   viewportHeight: number,
 ): GridDimensions {
-  const safeW = Math.max(320, viewportWidth);
-  const safeH = Math.max(320, viewportHeight);
-  const minDim = Math.min(safeW, safeH);
-  const targetCellSize = Math.max(22, Math.min(32, Math.round(minDim / 24)));
-
-  const cols = Math.max(14, Math.floor(safeW / targetCellSize));
-  const rows = Math.max(14, Math.floor(safeH / targetCellSize));
-
-  return fitGridToViewport(cols, rows, safeW, safeH);
+  return fitGridToViewport(
+    FIXED_GRID_COLS,
+    FIXED_GRID_ROWS,
+    viewportWidth,
+    viewportHeight,
+  );
 }
 
 export function fitGridToViewport(
@@ -130,7 +130,7 @@ export function fitGridToViewport(
   const safeW = Math.max(200, viewportWidth);
   const safeH = Math.max(200, viewportHeight);
   const cellSize = Math.max(
-    10,
+    6,
     Math.floor(Math.min(safeW / cols, safeH / rows)),
   );
   const totalW = cols * cellSize;

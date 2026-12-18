@@ -1,10 +1,12 @@
 import {
   directionVector,
+  FIXED_GRID_COLS,
+  FIXED_GRID_ROWS,
   isOppositeDirection,
   spawnFood,
   wrapCoord,
 } from './engine';
-import { pickBalancedFoodType } from './foods';
+import { getNaturalFoodSpec, pickBalancedFoodType } from './foods';
 import {
   clampMaxPlayers,
   DEFAULT_P2P_ROUND_SECONDS,
@@ -16,6 +18,11 @@ import {
   P2P_SPAWN_SHIELD_MS,
   sanitizePlayerName,
   sanitizeRoomName,
+  type P2PCompactDir,
+  type P2PCompactFoodTuple,
+  type P2PCompactPowerUpTuple,
+  type P2PCompactSnakeWire,
+  type P2PCompactWireSnapshot,
   type P2PFoodSnapshot,
   type P2PGameSnapshot,
   type P2PJoinRejectionReason,
@@ -43,8 +50,8 @@ import type {
   SharedFoodItem,
 } from './types';
 
-export const P2P_ARENA_COLS = 38;
-export const P2P_ARENA_ROWS = 24;
+export const P2P_ARENA_COLS = FIXED_GRID_COLS;
+export const P2P_ARENA_ROWS = FIXED_GRID_ROWS;
 
 export interface HostRoomState {
   roomCode: string;
@@ -1102,7 +1109,7 @@ export function advanceP2PGameState(
     isTie = winner.isTie;
   }
 
-  const nextSeq = stepped || events.length > 0 || status === 'ended' ? curr.seq + 1 : curr.seq;
+  const nextSeq = curr.seq + 1;
 
   return {
     state: {
@@ -1136,11 +1143,19 @@ export function endP2PGameState(state: P2PGameState): P2PGameState {
 export function toP2PGameSnapshot(
   state: P2PGameState,
   events: P2PRoundEvent[] = state.lastEvents,
+  sentAt = Date.now(),
 ): P2PGameSnapshot {
+  const safeInterval = Math.max(1, state.tickIntervalMs);
+  const rawProgress = Math.max(
+    0,
+    Math.min(0.999, state.tickAccumulatorMs / safeInterval),
+  );
   return {
     tick: state.tick,
     seq: state.seq,
     tickIntervalMs: state.tickIntervalMs,
+    stepProgress: Math.round(rawProgress * 1000) / 1000,
+    sentAt,
     cols: state.cols,
     rows: state.rows,
     status: state.status,
@@ -1196,6 +1211,436 @@ export function toP2PGameSnapshot(
   };
 }
 
+function encodeDir(dir: Direction): P2PCompactDir {
+  switch (dir) {
+    case 'UP':
+      return 'U';
+    case 'DOWN':
+      return 'D';
+    case 'LEFT':
+      return 'L';
+    case 'RIGHT':
+      return 'R';
+  }
+}
+
+function decodeDir(dir: P2PCompactDir): Direction {
+  switch (dir) {
+    case 'U':
+      return 'UP';
+    case 'D':
+      return 'DOWN';
+    case 'L':
+      return 'LEFT';
+    case 'R':
+      return 'RIGHT';
+  }
+}
+
+function foodsUnchanged(
+  a: readonly P2PFoodSnapshot[],
+  b: readonly P2PFoodSnapshot[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const fa = a[i];
+    const fb = b[i];
+    if (
+      fa.id !== fb.id ||
+      fa.x !== fb.x ||
+      fa.y !== fb.y ||
+      Math.round(fa.floatX * 100) !== Math.round(fb.floatX * 100) ||
+      Math.round(fa.floatY * 100) !== Math.round(fb.floatY * 100) ||
+      fa.pulledBySnakeId !== fb.pulledBySnakeId ||
+      fa.foodKind !== fb.foodKind
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function powerUpsUnchanged(
+  a: readonly P2PPowerUpSnapshot[],
+  b: readonly P2PPowerUpSnapshot[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const pa = a[i];
+    const pb = b[i];
+    if (
+      pa.id !== pb.id ||
+      pa.kind !== pb.kind ||
+      pa.x !== pb.x ||
+      pa.y !== pb.y ||
+      Math.abs(pa.ttlMs - pb.ttlMs) > 150
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildCompactSegments(segments: readonly GridPoint[]): number[] {
+  const flat = new Array<number>(segments.length * 2);
+  for (let i = 0; i < segments.length; i++) {
+    flat[i * 2] = segments[i].x;
+    flat[i * 2 + 1] = segments[i].y;
+  }
+  return flat;
+}
+
+function unpackCompactSegments(flat: readonly number[]): GridPoint[] {
+  const count = Math.floor(flat.length / 2);
+  const out = new Array<GridPoint>(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = { x: flat[i * 2] ?? 0, y: flat[i * 2 + 1] ?? 0 };
+  }
+  return out;
+}
+
+/**
+ * Encodes a P2PGameSnapshot into a compact wire payload (flat segment coords,
+ * omitted unchanged foods/powerups, omitted prevSegments) with periodic full keyframes.
+ */
+export function encodeP2PCompactSnapshot(
+  snap: P2PGameSnapshot,
+  prevSnap: P2PGameSnapshot | null,
+  forceKeyframe = false,
+  sentAt = snap.sentAt ?? Date.now(),
+): P2PCompactWireSnapshot {
+  const isKeyframe =
+    forceKeyframe ||
+    !prevSnap ||
+    prevSnap.snakes.length !== snap.snakes.length ||
+    snap.status === 'ended';
+
+  const prevSnakeMap = prevSnap
+    ? new Map(prevSnap.snakes.map((s) => [s.id, s]))
+    : null;
+
+  const snakes: P2PCompactSnakeWire[] = snap.snakes.map((s) => {
+    const prevS = prevSnakeMap?.get(s.id);
+    const includeMeta =
+      isKeyframe || !prevS || prevS.name !== s.name || prevS.skinId !== s.skinId;
+    const respawnEvent = snap.events.some(
+      (ev) => ev.type === 'respawn' && ev.playerId === s.id,
+    );
+    const flippedAlive = Boolean(prevS && !prevS.alive && s.alive);
+    const headJumped =
+      Boolean(prevS && s.segments[0] && prevS.segments[0]) &&
+      Math.abs(s.segments[0].x - prevS!.segments[0].x) > 1 &&
+      Math.abs(s.segments[0].x - prevS!.segments[0].x) < snap.cols - 1 &&
+      Math.abs(s.segments[0].y - prevS!.segments[0].y) > 1 &&
+      Math.abs(s.segments[0].y - prevS!.segments[0].y) < snap.rows - 1;
+
+    const entry: P2PCompactSnakeWire = {
+      id: s.id,
+      conn: s.connected ? 1 : 0,
+      alive: s.alive ? 1 : 0,
+      dir: encodeDir(s.direction),
+      seg: buildCompactSegments(s.segments),
+      sc: s.score,
+    };
+    if (includeMeta) {
+      entry.name = s.name;
+      entry.skinId = s.skinId;
+      entry.host = s.isHost ? 1 : 0;
+    }
+    if (respawnEvent || flippedAlive || headJumped) {
+      entry.resp = 1;
+    }
+    if (s.kills > 0) entry.k = s.kills;
+    if (s.deaths > 0) entry.d = s.deaths;
+    if (s.respawnTimerMs > 0) entry.rt = s.respawnTimerMs;
+    if (s.shieldRemainingMs > 0) entry.sh = s.shieldRemainingMs;
+    if (s.magnetRemainingMs > 0) entry.mg = s.magnetRemainingMs;
+    if (s.speedRemainingMs > 0) entry.sp = s.speedRemainingMs;
+    return entry;
+  });
+
+  const wire: P2PCompactWireSnapshot = {
+    v: 2,
+    kf: isKeyframe ? 1 : 0,
+    seq: snap.seq,
+    tick: snap.tick,
+    sp: Math.round((snap.stepProgress ?? 0) * 1000) / 1000,
+    el: snap.elapsedMs,
+    rem: snap.remainingMs,
+    sa: Math.round(sentAt),
+    st: snap.status === 'ended' ? 1 : 0,
+    sn: snakes,
+  };
+
+  if (isKeyframe) {
+    wire.ti = snap.tickIntervalMs;
+    wire.c = snap.cols;
+    wire.r = snap.rows;
+    wire.un = snap.isUnlimited ? 1 : 0;
+  }
+
+  if (snap.status === 'ended') {
+    wire.winId = snap.winnerId;
+    wire.winName = snap.winnerName;
+    wire.tie = snap.isTie ? 1 : 0;
+  }
+
+  if (isKeyframe || !prevSnap || !foodsUnchanged(snap.foods, prevSnap.foods)) {
+    wire.fd = snap.foods.map(
+      (f): P2PCompactFoodTuple => [
+        f.id,
+        f.x,
+        f.y,
+        Math.round(f.floatX * 100) / 100,
+        Math.round(f.floatY * 100) / 100,
+        f.foodKind,
+        f.pulledBySnakeId,
+      ],
+    );
+  }
+
+  if (
+    isKeyframe ||
+    !prevSnap ||
+    !powerUpsUnchanged(snap.powerUps, prevSnap.powerUps)
+  ) {
+    wire.pu = snap.powerUps.map(
+      (p): P2PPowerUpSnapshot extends never ? never : P2PCompactPowerUpTuple => [
+        p.id,
+        p.kind,
+        p.x,
+        p.y,
+        p.ttlMs,
+      ],
+    );
+  }
+
+  if (snap.events.length > 0) {
+    wire.ev = snap.events;
+  }
+
+  return wire;
+}
+
+/**
+ * Decodes a compact wire snapshot against the last known full snapshot.
+ * Requests a fresh keyframe if a delta arrives before any baseline or for an unknown player.
+ */
+export function decodeP2PCompactSnapshot(
+  wire: P2PCompactWireSnapshot,
+  prevSnap: P2PGameSnapshot | null,
+): { snapshot: P2PGameSnapshot | null; needsKeyframe: boolean } {
+  if (wire.kf === 0 && !prevSnap) {
+    return { snapshot: null, needsKeyframe: true };
+  }
+
+  const prevSnakeMap = prevSnap
+    ? new Map(prevSnap.snakes.map((s) => [s.id, s]))
+    : null;
+
+  const snakes: P2PSnakeSnapshot[] = [];
+  for (const ws of wire.sn) {
+    const prevS = prevSnakeMap?.get(ws.id);
+    if (!ws.name && !prevS) {
+      return { snapshot: null, needsKeyframe: true };
+    }
+    const segments = unpackCompactSegments(ws.seg);
+    let prevSegments: GridPoint[];
+    if (ws.resp === 1 || !prevS || (!prevS.alive && ws.alive === 1)) {
+      prevSegments = segments.map((pt) => ({ ...pt }));
+    } else if (prevSnap && wire.tick === prevSnap.tick) {
+      prevSegments = prevS.prevSegments.map((pt) => ({ ...pt }));
+    } else if (prevSnap && wire.tick === prevSnap.tick + 1) {
+      prevSegments = segments.map((_, idx) => {
+        const ref = prevS.segments[idx] ?? prevS.segments[prevS.segments.length - 1] ?? segments[idx];
+        return { x: ref.x, y: ref.y };
+      });
+    } else {
+      prevSegments = segments.map((_, idx) => {
+        const nextIdx = Math.min(segments.length - 1, idx + 1);
+        return { x: segments[nextIdx].x, y: segments[nextIdx].y };
+      });
+    }
+
+    snakes.push({
+      id: ws.id,
+      name: ws.name ?? prevS!.name,
+      skinId: ws.skinId ?? prevS!.skinId,
+      isHost: ws.host !== undefined ? ws.host === 1 : prevS!.isHost,
+      connected: ws.conn === 1,
+      alive: ws.alive === 1,
+      direction: decodeDir(ws.dir),
+      segments,
+      prevSegments,
+      score: ws.sc,
+      kills: ws.k ?? 0,
+      deaths: ws.d ?? 0,
+      respawnTimerMs: ws.rt ?? 0,
+      shieldRemainingMs: ws.sh ?? 0,
+      magnetRemainingMs: ws.mg ?? 0,
+      speedRemainingMs: ws.sp ?? 0,
+    });
+  }
+
+  const foods: P2PFoodSnapshot[] = wire.fd
+    ? wire.fd.map(([id, x, y, fx, fy, kind, pulledBy]) => {
+        const spec = getNaturalFoodSpec(kind);
+        return {
+          id,
+          x,
+          y,
+          floatX: fx,
+          floatY: fy,
+          pulledBySnakeId: pulledBy,
+          foodKind: kind,
+          color: spec.color,
+          highlightColor: spec.highlightColor,
+        };
+      })
+    : (prevSnap?.foods.map((f) => ({ ...f })) ?? []);
+
+  const powerUps: P2PPowerUpSnapshot[] = wire.pu
+    ? wire.pu.map(([id, kind, x, y, ttlMs]) => ({
+        id,
+        kind,
+        x,
+        y,
+        ttlMs,
+      }))
+    : (prevSnap?.powerUps.map((p) => ({ ...p })) ?? []);
+
+  return {
+    needsKeyframe: false,
+    snapshot: {
+      tick: wire.tick,
+      seq: wire.seq,
+      tickIntervalMs: wire.ti ?? prevSnap?.tickIntervalMs ?? P2P_SIM_TICK_MS,
+      stepProgress: wire.sp,
+      sentAt: wire.sa,
+      cols: wire.c ?? prevSnap?.cols ?? P2P_ARENA_COLS,
+      rows: wire.r ?? prevSnap?.rows ?? P2P_ARENA_ROWS,
+      status: wire.st === 1 ? 'ended' : 'playing',
+      isUnlimited: wire.un !== undefined ? wire.un === 1 : (prevSnap?.isUnlimited ?? false),
+      elapsedMs: wire.el,
+      remainingMs: wire.rem,
+      winnerId: wire.st === 1 ? (wire.winId ?? null) : null,
+      winnerName: wire.st === 1 ? (wire.winName ?? null) : null,
+      isTie: wire.st === 1 ? wire.tie === 1 : false,
+      snakes,
+      foods,
+      powerUps,
+      events: wire.ev ?? [],
+    },
+  };
+}
+
+/**
+ * Updates a reusable BotMatchState buffer in-place from a P2PGameSnapshot
+ * so 60 FPS canvas rendering avoids per-frame array/object allocations.
+ */
+export function syncP2PRenderBuffer(
+  existing: BotMatchState | null,
+  snapshot: P2PGameSnapshot,
+  localPlayerId: string,
+): BotMatchState {
+  const target: BotMatchState = existing ?? {
+    cols: snapshot.cols,
+    rows: snapshot.rows,
+    botCount: 1,
+    botSpeed: 'medium',
+    botDifficulty: 'easy',
+    snakes: [],
+    foods: [],
+    nextFoodId: snapshot.foods.length + 1,
+    lastTickEliminations: [],
+    status: snapshot.status === 'ended' ? 'player_won' : 'playing',
+    powerUps: [],
+  };
+
+  target.cols = snapshot.cols;
+  target.rows = snapshot.rows;
+  target.nextFoodId = snapshot.foods.length + 1;
+  target.status = snapshot.status === 'ended' ? 'player_won' : 'playing';
+
+  // Local player first, preserve relative order for remote snakes without sorting overhead
+  const count = snapshot.snakes.length;
+  target.snakes.length = count;
+
+  let writeIdx = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < count; i++) {
+      const s = snapshot.snakes[i];
+      const isLocal = s.id === localPlayerId;
+      if ((pass === 0 && !isLocal) || (pass === 1 && isLocal)) continue;
+
+      const skin = getSkinById(s.skinId);
+      const slot: BotMatchSnake = {
+        id: s.id,
+        name: s.name,
+        isBot: !isLocal,
+        skinId: skin.id,
+        color: skin.primaryColor,
+        bodyColor: skin.secondaryColor,
+        outlineColor: skin.outlineColor,
+        highlightColor: skin.accentColor,
+        segments: s.segments,
+        prevSegments: s.prevSegments,
+        direction: s.direction,
+        directionQueue: [],
+        score: s.score,
+        scoreTransferred: false,
+        pendingGrowth: 0,
+        moveAccumulatorMs: 0,
+        alive: s.alive,
+        justAte: false,
+        lastEatPoint: null,
+        lastEatColor: null,
+        magnetRemainingMs: s.magnetRemainingMs,
+        shieldRemainingMs: s.shieldRemainingMs,
+        speedRemainingMs: s.speedRemainingMs,
+      };
+      target.snakes[writeIdx++] = slot;
+    }
+  }
+
+  target.foods.length = snapshot.foods.length;
+  for (let i = 0; i < snapshot.foods.length; i++) {
+    const f = snapshot.foods[i];
+    const slot = target.foods[i];
+    if (slot) {
+      slot.id = f.id;
+      slot.x = f.x;
+      slot.y = f.y;
+      slot.floatX = f.floatX;
+      slot.floatY = f.floatY;
+      slot.pulledBySnakeId = f.pulledBySnakeId;
+      slot.foodKind = f.foodKind;
+      slot.color = f.color;
+      slot.highlightColor = f.highlightColor;
+    } else {
+      target.foods[i] = { ...f };
+    }
+  }
+
+  const powerUps = (target.powerUps ??= []);
+  powerUps.length = snapshot.powerUps.length;
+  for (let i = 0; i < snapshot.powerUps.length; i++) {
+    const p = snapshot.powerUps[i];
+    const slot = powerUps[i];
+    if (slot) {
+      slot.id = p.id;
+      slot.kind = p.kind;
+      slot.x = p.x;
+      slot.y = p.y;
+      slot.ttlMs = p.ttlMs;
+    } else {
+      powerUps[i] = { ...p };
+    }
+  }
+
+  return target;
+}
+
 /**
  * Adapts a replicated P2PGameSnapshot into a BotMatchState so the existing high-fidelity
  * drawBotMatch canvas renderer draws all P2P snakes, skins, natural foods, power-ups, and effects cleanly.
@@ -1204,53 +1649,5 @@ export function p2pSnapshotToRenderState(
   snapshot: P2PGameSnapshot,
   localPlayerId: string,
 ): BotMatchState {
-  const ordered = [...snapshot.snakes].sort((a, b) => {
-    if (a.id === localPlayerId) return -1;
-    if (b.id === localPlayerId) return 1;
-    return 0;
-  });
-
-  const snakes: BotMatchSnake[] = ordered.map((s) => {
-    const skin = getSkinById(s.skinId);
-    const isLocal = s.id === localPlayerId;
-    return {
-      id: s.id,
-      name: s.name,
-      isBot: !isLocal, // ensures drawBotMatch uses tickProgress for all (since both tickProgress & botTickProgress match snapshot interpolation)
-      skinId: skin.id,
-      color: skin.primaryColor,
-      bodyColor: skin.secondaryColor,
-      outlineColor: skin.outlineColor,
-      highlightColor: skin.accentColor,
-      segments: s.segments,
-      prevSegments: s.prevSegments,
-      direction: s.direction,
-      directionQueue: [],
-      score: s.score,
-      scoreTransferred: false,
-      pendingGrowth: 0,
-      moveAccumulatorMs: 0,
-      alive: s.alive,
-      justAte: false,
-      lastEatPoint: null,
-      lastEatColor: null,
-      magnetRemainingMs: s.magnetRemainingMs,
-      shieldRemainingMs: s.shieldRemainingMs,
-      speedRemainingMs: s.speedRemainingMs,
-    };
-  });
-
-  return {
-    cols: snapshot.cols,
-    rows: snapshot.rows,
-    botCount: 1,
-    botSpeed: 'medium',
-    botDifficulty: 'easy',
-    snakes,
-    foods: snapshot.foods.map((f) => ({ ...f })),
-    nextFoodId: snapshot.foods.length + 1,
-    lastTickEliminations: [],
-    status: snapshot.status === 'ended' ? 'player_won' : 'playing',
-    powerUps: snapshot.powerUps.map((p) => ({ ...p })),
-  };
+  return syncP2PRenderBuffer(null, snapshot, localPlayerId);
 }

@@ -12,11 +12,39 @@ export const PEER_ID_PREFIX = 'serpera-snake-room-';
 
 export const DEFAULT_P2P_ROUND_SECONDS = 90;
 export const UNLIMITED_P2P_ROUND_SECONDS = 0;
-export const P2P_SIM_TICK_MS = 115;
-export const P2P_STATE_BROADCAST_MS = 50; // 20 Hz snapshots
+export const P2P_FIXED_SIM_HZ = 25;
+export const P2P_FIXED_SIM_TICK_MS = 40; // 25 simulation ticks/second
+export const P2P_SIM_TICK_MS = 120; // snake cell step interval (3 fixed sim ticks = 1 cell)
+export const P2P_STATE_BROADCAST_MIN_MS = 50; // 20 Hz ceiling
+export const P2P_STATE_BROADCAST_MS = 66; // ~15 Hz nominal baseline
+export const P2P_STATE_BROADCAST_MAX_MS = 100; // 10 Hz floor under load
+export const P2P_KEYFRAME_INTERVAL = 12; // full keyframe every ~12 broadcasts (~0.8s)
+export const P2P_DATA_CHANNEL_HIGH_WATER_BYTES = 49_152; // 48 KB per-peer backpressure guard
 export const P2P_RESPAWN_DELAY_MS = 2500;
 export const P2P_SPAWN_SHIELD_MS = 2000;
 
+export function computeAdaptiveBroadcastIntervalMs(
+  playerCount: number,
+  maxBufferedBytes = 0,
+): number {
+  let baseMs =
+    playerCount <= 3
+      ? 55 // ~18 Hz
+      : playerCount <= 6
+        ? P2P_STATE_BROADCAST_MS // ~15 Hz
+        : 85; // ~12 Hz for 7-10 players
+  if (maxBufferedBytes > P2P_DATA_CHANNEL_HIGH_WATER_BYTES) {
+    baseMs = P2P_STATE_BROADCAST_MAX_MS;
+  } else if (maxBufferedBytes > 16_384) {
+    baseMs = Math.min(P2P_STATE_BROADCAST_MAX_MS, baseMs + 15);
+  }
+  return Math.max(
+    P2P_STATE_BROADCAST_MIN_MS,
+    Math.min(P2P_STATE_BROADCAST_MAX_MS, baseMs),
+  );
+}
+
+export const P2P_HOST_REGISTER_TIMEOUT_MS = 12_000;
 export const P2P_CONNECT_TIMEOUT_MS = 15_000;
 export const P2P_HANDSHAKE_TIMEOUT_MS = 6_000;
 export const P2P_PING_INTERVAL_MS = 2_500;
@@ -32,7 +60,7 @@ export interface P2PIceServerConfig {
 export const DEFAULT_STUN_ICE_SERVERS: readonly P2PIceServerConfig[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 export interface P2PTransportConfig {
@@ -97,14 +125,22 @@ export function generateP2PRoomCode(rng: () => number = Math.random): string {
 
 /**
  * Deterministic room-code -> PeerJS host Peer ID mapping.
- * Allows guest browsers to resolve the host peer directly via PeerJS cloud signaling without any database.
+ * Uses the exact normalized 6-character uppercase room code as the Host's PeerJS ID
+ * so joining players connect directly to that room code without any database.
  */
 export function roomCodeToPeerId(rawCode: string): string {
   const normalized = normalizeRoomCode(rawCode);
   if (!isValidRoomCode(normalized)) {
     throw new Error(`Invalid room code "${rawCode}"`);
   }
-  return `${PEER_ID_PREFIX}${normalized}`;
+  return normalized;
+}
+
+export function createGuestPeerId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `sp-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  return `sp-${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36).slice(-4)}`;
 }
 
 export function sanitizePlayerName(raw: string, fallback = 'Player'): string {
@@ -221,6 +257,8 @@ export interface P2PGameSnapshot {
   tick: number;
   seq: number;
   tickIntervalMs: number;
+  stepProgress?: number;
+  sentAt?: number;
   cols: number;
   rows: number;
   status: 'playing' | 'ended';
@@ -234,6 +272,68 @@ export interface P2PGameSnapshot {
   foods: P2PFoodSnapshot[];
   powerUps: P2PPowerUpSnapshot[];
   events: P2PRoundEvent[];
+}
+
+export type P2PCompactDir = 'U' | 'D' | 'L' | 'R';
+
+export interface P2PCompactSnakeWire {
+  id: string;
+  name?: string;
+  skinId?: string;
+  host?: 0 | 1;
+  conn: 0 | 1;
+  alive: 0 | 1;
+  resp?: 1;
+  dir: P2PCompactDir;
+  seg: number[];
+  sc: number;
+  k?: number;
+  d?: number;
+  rt?: number;
+  sh?: number;
+  mg?: number;
+  sp?: number;
+}
+
+export type P2PCompactFoodTuple = [
+  id: number,
+  x: number,
+  y: number,
+  fx: number,
+  fy: number,
+  kind: NaturalFoodId,
+  pulledBy: string | null,
+];
+
+export type P2PCompactPowerUpTuple = [
+  id: number,
+  kind: PowerUpKind,
+  x: number,
+  y: number,
+  ttlMs: number,
+];
+
+export interface P2PCompactWireSnapshot {
+  v: 2;
+  kf: 0 | 1;
+  seq: number;
+  tick: number;
+  sp: number;
+  el: number;
+  rem: number;
+  sa: number;
+  st: 0 | 1;
+  ti?: number;
+  c?: number;
+  r?: number;
+  un?: 0 | 1;
+  winId?: string | null;
+  winName?: string | null;
+  tie?: 0 | 1;
+  sn: P2PCompactSnakeWire[];
+  fd?: P2PCompactFoodTuple[];
+  pu?: P2PCompactPowerUpTuple[];
+  ev?: P2PRoundEvent[];
 }
 
 export type P2PClientToHostMessage =
@@ -259,6 +359,11 @@ export type P2PClientToHostMessage =
       type: 'ping';
       clientId: string;
       sentAt: number;
+    }
+  | {
+      type: 'request_keyframe';
+      clientId: string;
+      lastSeq: number;
     };
 
 export type P2PHostToClientMessage =
@@ -280,6 +385,10 @@ export type P2PHostToClientMessage =
   | {
       type: 'game_state';
       game: P2PGameSnapshot;
+    }
+  | {
+      type: 'game_delta';
+      game: P2PCompactWireSnapshot;
     }
   | {
       type: 'return_to_lobby';
@@ -333,6 +442,12 @@ export function isP2PClientToHostMessage(msg: unknown): msg is P2PClientToHostMe
         typeof raw.sentAt === 'number' &&
         Number.isFinite(raw.sentAt)
       );
+    case 'request_keyframe':
+      return (
+        typeof raw.clientId === 'string' &&
+        typeof raw.lastSeq === 'number' &&
+        Number.isFinite(raw.lastSeq)
+      );
     default:
       return false;
   }
@@ -355,6 +470,17 @@ export function isP2PHostToClientMessage(msg: unknown): msg is P2PHostToClientMe
       return typeof raw.lobby === 'object' && raw.lobby !== null;
     case 'game_state':
       return typeof raw.game === 'object' && raw.game !== null;
+    case 'game_delta': {
+      const g = raw.game as Record<string, unknown> | null;
+      return (
+        typeof g === 'object' &&
+        g !== null &&
+        g.v === 2 &&
+        typeof g.seq === 'number' &&
+        typeof g.tick === 'number' &&
+        Array.isArray(g.sn)
+      );
+    }
     case 'kicked':
     case 'room_closed':
       return typeof raw.reason === 'string';

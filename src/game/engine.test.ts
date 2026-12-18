@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeGridDimensions,
   createInitialSnakeState,
   enqueueDirection,
+  FIXED_GRID_COLS,
+  FIXED_GRID_ROWS,
+  fitGridToViewport,
   getTickIntervalMs,
   NORMAL_WORLD_MAX_FOODS,
   shortestToroidalDelta,
@@ -10,6 +14,7 @@ import {
   stepSnake,
   wrapCoord,
 } from './engine';
+import { buildInterpolatedSnakePoints } from './renderer';
 import {
   createBackgroundSnakes,
   stepBackgroundSnakes,
@@ -408,3 +413,59 @@ test('high-score 10,000+ long-snake simulation stays fast, bounded, and food-saf
   const elapsedMs = performance.now() - t0;
   assert.ok(elapsedMs < 2000, `250 high-score ticks took too long: ${elapsedMs}ms`);
 });
+
+test('fixed 40x24 logical grid scales proportionally across desktop, ultrawide, portrait mobile, and fullscreen viewports', () => {
+  assert.equal(FIXED_GRID_COLS, 40);
+  assert.equal(FIXED_GRID_ROWS, 24);
+
+  const viewports = [
+    { w: 1440, h: 900 }, // desktop
+    { w: 1920, h: 1080 }, // fullscreen 1080p
+    { w: 2560, h: 720 }, // ultrawide
+    { w: 390, h: 844 }, // mobile portrait
+    { w: 844, h: 390 }, // mobile landscape
+  ];
+
+  for (const vp of viewports) {
+    const grid = computeGridDimensions(vp.w, vp.h);
+    assert.equal(grid.cols, 40);
+    assert.equal(grid.rows, 24);
+    assert.ok(grid.cellSize >= 6);
+    assert.ok(grid.offsetX >= 0);
+    assert.ok(grid.offsetY >= 0);
+    assert.ok(grid.offsetX + grid.cols * grid.cellSize <= vp.w);
+    assert.ok(grid.offsetY + grid.rows * grid.cellSize <= vp.h);
+
+    const directFit = fitGridToViewport(40, 24, vp.w, vp.h);
+    assert.deepEqual(grid, directFit);
+  }
+});
+
+test('buildInterpolatedSnakePoints smoothly interpolates 1-cell edge wraps and snaps cleanly on respawn jumps', () => {
+  const cellSize = 24;
+  // 1-cell right edge wrap: 39 -> 0 on 40x24 board should interpolate forward cleanly
+  const wrapPts = buildInterpolatedSnakePoints(
+    [{ x: 0, y: 12 }, { x: 39, y: 12 }],
+    [{ x: 39, y: 12 }, { x: 38, y: 12 }],
+    FIXED_GRID_COLS,
+    FIXED_GRID_ROWS,
+    cellSize,
+    0.5,
+  );
+  assert.equal(wrapPts.length, 2);
+  // Head halfway from 39 to 0 passes 39.5 * 24 = 948 + 12 = 960 -> wrapped to 0
+  assert.ok(wrapPts[0].x >= 39 * cellSize || wrapPts[0].x < cellSize);
+
+  // Respawn jump (20 cells across board) must snap directly to target instead of streaking mid-board
+  const snapPts = buildInterpolatedSnakePoints(
+    [{ x: 5, y: 5 }, { x: 4, y: 5 }],
+    [{ x: 25, y: 18 }, { x: 24, y: 18 }],
+    FIXED_GRID_COLS,
+    FIXED_GRID_ROWS,
+    cellSize,
+    0.5,
+  );
+  assert.equal(snapPts[0].x, (5 + 0.5) * cellSize);
+  assert.equal(snapPts[0].y, (5 + 0.5) * cellSize);
+});
+
